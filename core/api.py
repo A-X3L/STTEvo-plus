@@ -4,7 +4,7 @@ import sys
 import threading
 
 from config import get_config, get_msg, hud_bridge, log_msg
-from core.audio import AudioCaptureSession, AudioDucker
+from core.audio import AudioCaptureSession, AudioDucker, _run_with_endpoint_volume
 from core.byok_speech import run_byok_pipeline, transcribe_stage1_for_byok
 from core.command_mode import CommandModeManager, matches_magic_phrase
 from core.groq_speech import run_groq_pipeline, transcribe_audio_groq
@@ -24,23 +24,12 @@ def adjust_system_volume(delta: float) -> None:
     if sys.platform != "win32":
         return
     try:
-        from ctypes import POINTER, cast
-        import comtypes
-        from comtypes import CLSCTX_ALL
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-
-        comtypes.CoInitialize()
-        try:
-            speakers = AudioUtilities.GetSpeakers()
-            volume = getattr(speakers, "EndpointVolume", None)
-            if volume is None:
-                interface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-                volume = cast(interface, POINTER(IAudioEndpointVolume))
-            current = float(volume.GetMasterVolumeLevelScalar())
+        def _adjust(volume: object) -> None:
+            current = float(volume.GetMasterVolumeLevelScalar())  # type: ignore[attr-defined]
             target = max(0.0, min(1.0, current + float(delta)))
-            volume.SetMasterVolumeLevelScalar(target, None)
-        finally:
-            comtypes.CoUninitialize()
+            volume.SetMasterVolumeLevelScalar(target, None)  # type: ignore[attr-defined]
+
+        _run_with_endpoint_volume("render", _adjust)
     except Exception as exc:
         log_msg(f"Ajustement volume impossible: {exc}", level="WARN")
 

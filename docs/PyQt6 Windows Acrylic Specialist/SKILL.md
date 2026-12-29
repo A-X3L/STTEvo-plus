@@ -257,7 +257,6 @@ Tu tiens compte de son environnement existant :
 - pynput.
 - pyperclip.
 - google-genai.
-- azure-cognitiveservices-speech.
 - requests.
 
 Tu ne modifies pas les mécanismes audio, les connexions aux API, les contrôles clavier ou les fonctionnalités métier pour réaliser une modification graphique.

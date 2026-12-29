@@ -9,9 +9,10 @@ Ce document constitue la **feuille de route absolue et non négociable** pour to
 Avant toute intervention, lire dans cet ordre :
 
 1. `AGENTS.md` (ce document) — règles et interdictions
-2. `docs/config-schema.md` — schéma des clés `config.json`
-3. `docs/description-fork-sttevo+.md` — description fonctionnelle du fork (3.0 à 3.9)
-4. `docs/architecture-tandem.md` — contexte écosystème (Phase 2-3, hors scope Phase 1)
+2. `.opencode` — plans et skills pour agent
+3. `docs/config-schema.md` — schéma des clés `config.json`
+4. `docs/description-fork-sttevo+.md` — description fonctionnelle du fork (3.0 à 3.9)
+5. `docs/architecture-tandem.md` — contexte écosystème (Phase 2-3, hors scope Phase 1)
 
 **Interdit de lire** : `README.md` à la racine (obsolète, banni — il ne reflète pas l'état du fork).
 

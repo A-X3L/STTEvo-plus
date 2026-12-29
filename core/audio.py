@@ -107,63 +107,139 @@ def compute_fft_bands(samples: np.ndarray, sample_rate: int, num_bands: int = SP
     return smoothed
 
 
-def _open_windows_mic_endpoint():
-    """Retourne (volume_iface, com_initialized) pour le microphone d'entrée Windows par défaut."""
-    from ctypes import POINTER, cast
-    import comtypes
+_COINIT_APARTMENTTHREADED = 0x2
+_COINIT_S_OK = 0x00000000
+_COINIT_S_FALSE = 0x00000001
+_RPC_E_CHANGED_MODE = 0x80010106
+
+
+def _co_initialize_thread() -> bool:
+    """Initialise COM en STA sur le thread courant.
+
+    Retourne True si l'appel doit être équilibré par CoUninitialize() dans le
+    même thread, False si COM était déjà initialisé dans un autre modèle.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    ole32 = ctypes.WinDLL("ole32")
+    init = ole32.CoInitializeEx
+    init.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    init.restype = ctypes.c_long
+    hr = int(init(None, _COINIT_APARTMENTTHREADED)) & 0xFFFFFFFF
+    if hr in (_COINIT_S_OK, _COINIT_S_FALSE):
+        return True
+    if hr == _RPC_E_CHANGED_MODE:
+        return False
+    raise OSError(f"CoInitializeEx a échoué (HRESULT=0x{hr:08X})")
+
+
+def _co_uninitialize_thread() -> None:
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    ole32 = ctypes.WinDLL("ole32")
+    uninit = ole32.CoUninitialize
+    uninit.argtypes = []
+    uninit.restype = None
+    uninit()
+
+
+def _release_com_pointer(ptr: object | None) -> None:
+    """Libère explicitement un pointeur COM (Release) avant CoUninitialize()."""
+    if ptr is None or not hasattr(ptr, "Release"):
+        return
+    try:
+        if bool(ptr):
+            ptr.Release()
+    except Exception:
+        pass
+    try:
+        ptr.__init__(None)
+    except Exception:
+        pass
+
+
+def _run_with_endpoint_volume(
+    data_flow: str,
+    action: Callable[[object], object],
+) -> object:
+    """Exécute action(IAudioEndpointVolume) dans un appartement COM propre.
+
+    Tous les pointeurs COM (énumérateur, IMMDevice, interface temporaire et
+    IAudioEndpointVolume) sont libérés explicitement AVANT CoUninitialize().
+    """
+    if sys.platform != "win32":
+        return None
+
     from comtypes import CLSCTX_ALL
     from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
 
-    comtypes.CoInitialize()
+    com_initialized = _co_initialize_thread()
+    device = None
+    enumerator = None
+    interface = None
+    volume = None
     try:
-        mic_dev = None
-        if hasattr(AudioUtilities, "GetMicrophone"):
-            try:
-                mic_dev = AudioUtilities.GetMicrophone()
-            except Exception:
-                mic_dev = None
-        if mic_dev is None:
-            enumerator = AudioUtilities.GetDeviceEnumerator()
-            # eCapture = 1, eConsole = 0
-            mic_dev = enumerator.GetDefaultAudioEndpoint(1, 0)
-        if mic_dev is None:
-            comtypes.CoUninitialize()
-            return None, False
-        volume = getattr(mic_dev, "EndpointVolume", None)
+        if data_flow == "capture":
+            if hasattr(AudioUtilities, "GetMicrophone"):
+                try:
+                    device = AudioUtilities.GetMicrophone()
+                except Exception:
+                    device = None
+            if device is None:
+                enumerator = AudioUtilities.GetDeviceEnumerator()
+                if enumerator is not None:
+                    # eCapture = 1, eConsole = 0
+                    device = enumerator.GetDefaultAudioEndpoint(1, 0)
+        else:
+            device = AudioUtilities.GetSpeakers()
+
+        if device is None:
+            return None
+
+        volume = getattr(device, "EndpointVolume", None)
         if volume is None:
-            interface = mic_dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
-        return volume, True
-    except Exception:
-        try:
-            comtypes.CoUninitialize()
-        except Exception:
-            pass
-        raise
+            interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            if interface is None:
+                return None
+            volume = interface.QueryInterface(IAudioEndpointVolume)
+        if volume is None:
+            return None
+
+        return action(volume)
+    finally:
+        _release_com_pointer(volume)
+        volume = None
+        _release_com_pointer(interface)
+        interface = None
+        _release_com_pointer(enumerator)
+        enumerator = None
+        _release_com_pointer(device)
+        device = None
+        if com_initialized:
+            try:
+                _co_uninitialize_thread()
+            except Exception:
+                pass
 
 
 def get_windows_mic_volume() -> int | None:
     """Lit le volume d'entrée matériel (0..100) du microphone par défaut Windows."""
     if sys.platform != "win32":
         return None
-    com_init = False
     try:
-        volume, com_init = _open_windows_mic_endpoint()
-        if volume is None:
-            return None
-        scalar = float(volume.GetMasterVolumeLevelScalar())
-        return max(0, min(100, int(round(scalar * 100.0))))
+        def _read(volume: object) -> int:
+            scalar = float(volume.GetMasterVolumeLevelScalar())  # type: ignore[attr-defined]
+            return max(0, min(100, int(round(scalar * 100.0))))
+
+        result = _run_with_endpoint_volume("capture", _read)
+        return result if isinstance(result, int) else None
     except Exception as exc:
         log_msg(f"Lecture volume micro Windows impossible: {exc}", level="WARN")
         return None
-    finally:
-        if com_init:
-            try:
-                import comtypes
-
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
 
 
 def set_windows_mic_volume(percent: int) -> bool:
@@ -171,24 +247,16 @@ def set_windows_mic_volume(percent: int) -> bool:
     if sys.platform != "win32":
         return False
     clamped = max(0, min(100, int(percent)))
-    com_init = False
     try:
-        volume, com_init = _open_windows_mic_endpoint()
-        if volume is None:
-            return False
-        volume.SetMasterVolumeLevelScalar(clamped / 100.0, None)
-        return True
+        def _write(volume: object) -> bool:
+            volume.SetMasterVolumeLevelScalar(clamped / 100.0, None)  # type: ignore[attr-defined]
+            return True
+
+        result = _run_with_endpoint_volume("capture", _write)
+        return bool(result)
     except Exception as exc:
         log_msg(f"Réglage volume micro Windows impossible: {exc}", level="WARN")
         return False
-    finally:
-        if com_init:
-            try:
-                import comtypes
-
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
 
 
 class AudioDucker:
@@ -199,10 +267,8 @@ class AudioDucker:
             get_config("DUCKING_LEVEL", 0.5) if duck_level is None else duck_level
         )
         self._duck_level = max(0.0, min(1.0, self._duck_level))
-        self._volume_iface = None
         self._original_scalar: float | None = None
         self._original_mute: int | None = None
-        self._com_initialized = False
 
     def __enter__(self) -> "AudioDucker":
         self.apply()
@@ -214,53 +280,45 @@ class AudioDucker:
     def apply(self) -> None:
         if sys.platform != "win32" or self._duck_level >= 0.99:
             return
+        if self._original_scalar is not None:
+            return
         try:
-            from ctypes import POINTER, cast
-            import comtypes
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+            captured: dict[str, float | int] = {}
 
-            comtypes.CoInitialize()
-            self._com_initialized = True
+            def _duck(volume: object) -> None:
+                original_scalar = float(volume.GetMasterVolumeLevelScalar())  # type: ignore[attr-defined]
+                original_mute = int(volume.GetMute())  # type: ignore[attr-defined]
+                captured["scalar"] = original_scalar
+                captured["mute"] = original_mute
+                target_scalar = max(0.0, min(1.0, original_scalar * self._duck_level))
+                if target_scalar < original_scalar:
+                    volume.SetMasterVolumeLevelScalar(target_scalar, None)  # type: ignore[attr-defined]
 
-            speakers = AudioUtilities.GetSpeakers()
-            volume = getattr(speakers, "EndpointVolume", None)
-            if volume is None:
-                interface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-                volume = cast(interface, POINTER(IAudioEndpointVolume))
-
-            self._volume_iface = volume
-            self._original_scalar = float(volume.GetMasterVolumeLevelScalar())
-            self._original_mute = int(volume.GetMute())
-
-            target_scalar = max(0.0, min(1.0, self._original_scalar * self._duck_level))
-            if target_scalar < self._original_scalar:
-                volume.SetMasterVolumeLevelScalar(target_scalar, None)
+            _run_with_endpoint_volume("render", _duck)
+            if "scalar" in captured:
+                self._original_scalar = float(captured["scalar"])
+                self._original_mute = int(captured["mute"])
         except Exception as exc:
             log_msg(f"Audio ducking indisponible: {exc}", level="WARN")
-            self._volume_iface = None
-
-    def restore(self) -> None:
-        try:
-            if self._volume_iface is not None and self._original_scalar is not None:
-                try:
-                    self._volume_iface.SetMasterVolumeLevelScalar(self._original_scalar, None)
-                    if self._original_mute is not None:
-                        self._volume_iface.SetMute(self._original_mute, None)
-                except Exception as exc:
-                    log_msg(f"Erreur restauration volume Windows: {exc}", level="WARN")
-        finally:
-            self._volume_iface = None
             self._original_scalar = None
             self._original_mute = None
-            if self._com_initialized:
-                try:
-                    import comtypes
 
-                    comtypes.CoUninitialize()
-                except Exception:
-                    pass
-                self._com_initialized = False
+    def restore(self) -> None:
+        original_scalar = self._original_scalar
+        original_mute = self._original_mute
+        self._original_scalar = None
+        self._original_mute = None
+        if sys.platform != "win32" or original_scalar is None:
+            return
+        try:
+            def _restore(volume: object) -> None:
+                volume.SetMasterVolumeLevelScalar(original_scalar, None)  # type: ignore[attr-defined]
+                if original_mute is not None:
+                    volume.SetMute(int(original_mute), None)  # type: ignore[attr-defined]
+
+            _run_with_endpoint_volume("render", _restore)
+        except Exception as exc:
+            log_msg(f"Erreur restauration volume Windows: {exc}", level="WARN")
 
 
 class AudioCaptureSession:

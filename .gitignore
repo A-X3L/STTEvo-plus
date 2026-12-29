@@ -1,8 +1,20 @@
-node_modules/
-build/
-dist/
-coverage/
-.DS_Store
+# Environnement virtuel et cache Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# Logs et variables d'environnement
 *.log
 .env*
 !.env.example
+
+# Fichiers système et build
+.DS_Store
+Thumbs.db
+build/
+dist/
+coverage/
+node_modules/
