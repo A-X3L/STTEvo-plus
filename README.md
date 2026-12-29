@@ -1,171 +1,265 @@
-# 🎙️ Speech to Translate Evolution+ (STTEvo+)
+# STTEvo+ — Speech to Translate Evolution+
 
-**Utilitaire de bureau Windows 11 natif (100 % Python / PyQt6)** dédié à la dictée vocale instantanée, à la traduction automatique *batch* et à l'injection de texte sans vol de focus dans n'importe quelle application active (jeux, Discord, navigateurs, éditeurs de code, messageries).
+**STTEvo+ est un utilitaire vocal de bureau natif Windows 11 qui capture la voix, la transcrit et la traduit en mode batch, puis injecte le texte final dans le champ actif de l'application cible.**
 
----
+Fork expérimental de *Speech to Translate Evolution*, STTEvo+ conserve le socle de dictée et d'injection Windows et ajoute le mode commande par phrase magique, l'édition vocale, les styles de traduction, le dictionnaire personnel, la modération locale et l'architecture BYOK. L'application est 100 % locale côté interface : **Python + PyQt6**, sans frontend web, sans Electron ni framework JavaScript.
 
-## ✨ Fonctionnalités principales
+[Repository](https://github.com/A-X3L/STTEvo-plus) · [Description fonctionnelle](docs/description-fork-sttevo+.md) · [Schéma de configuration](docs/config-schema.md) · [Architecture tandem](docs/architecture-tandem.md) · [Règles agents](AGENTS.md)
 
-### 1. Moteurs IA unifiés (100 % Batch)
-STTEvo+ fonctionne en mode *batch* (parler → relâcher → traitement → injection) afin de garantir la prise en charge uniforme des styles, du dictionnaire personnel, du nettoyage de ponctuation et de la modération locale :
+## Sommaire
 
-| Moteur | Pipeline | Modèles par défaut | Points forts |
-| :--- | :--- | :--- | :--- |
-| **Google Gemini** *(défaut)* | 1 appel multimodal (WAV → texte) | `gemini-flash-lite-latest` | Simplicité (1 clé), qualité et rapidité |
-| **Groq** | 2 appels (Whisper STT → LLM) | `whisper-large-v3-turbo` + `qwen-3.8-27b` | Très faible latence, pas d'entraînement sur vos données |
-| **BYOK** *(Bring Your Own Key)* | 2 étages HTTP (`requests`) ou audio natif | Endpoint compatible OpenAI (`chat/completions`) | Libre choix du LLM (DeepSeek, OpenRouter, OpenAI, etc.) |
+- [Fonctionnalités clés](#fonctionnalités-clés)
+- [Pipeline vocal et moteurs IA](#pipeline-vocal-et-moteurs-ia)
+- [Prérequis](#prérequis)
+- [Installation et lancement](#installation-et-lancement)
+- [Configuration initiale](#configuration-initiale)
+- [Utilisation](#utilisation)
+- [Phrase Magique et mode commande](#phrase-magique-et-mode-commande)
+- [HUD Acrylic Windows 11](#hud-acrylic-windows-11)
+- [Raccourcis clavier et manette Xbox](#raccourcis-clavier-et-manette-xbox)
+- [Validation et tests](#validation-et-tests)
+- [Sécurité et données](#sécurité-et-données)
+- [Arborescence](#arborescence)
+- [Périmètre et limites](#périmètre-et-limites)
 
-> **Note de migration** : Microsoft Azure Speech SDK et le streaming continu ont été retirés. Au premier lancement avec un ancien `config.json` Azure, un assistant propose de migrer automatiquement vers Gemini ou Groq tout en conservant vos autres réglages.
+## Fonctionnalités clés
 
-### 2. HUD Windows 11 Desktop Acrylic & System Tray
-- **Architecture à deux fenêtres sans perte de focus** (`WS_EX_NOACTIVATE` + `HWND_TOPMOST`) :
-  - **Tiroir HUD** (`HudDrawerWindow`) : bouton micro/sourdine, curseur de volume d'entrée micro Windows, onde vocale radiale non rotative (spectre FFT logarithmique sur 24 bandes en temps réel) et badge drapeau cliquable.
-  - **Languette rétractable** (`HudTabWindow`) : permet de replier/déplier le tiroir en un clic.
-- **Rendu Desktop Acrylic natif** : combinaison de `DwmSetWindowAttribute` (`DWMWA_SYSTEMBACKDROP_TYPE = 38`, `DWMWA_WINDOW_CORNER_PREFERENCE = 33`) et de `SetWindowCompositionAttribute` avec alpha DWM/Qt découplé, image de fond optionnelle façon Windows Terminal, et repli sombre opaque `#1f1f1f` hors Windows 11.
-- **Ancrage intelligent** : bords `top`, `left`, `right` (bord `bottom` désactivé et migré vers `top`) ou mode **flottant** avec glisser-déposer et aimantation automatique sur les bords.
-- **Couleur d'accentuation dynamique** : synchronisée avec Windows 11 (`UISettings` / registre DWM) ou personnalisable.
+- **Dictée et traduction batch** : capture micro, transcription, traduction et traitement final injectés dans le champ actif.
+- **HUD Acrylic natif Windows 11** : matériau Desktop Acrylic DWM (`DwmSetWindowAttribute`), fenêtre non layered, coins arrondis en mode flottant, ancrage `top` / `left` / `right`, languette rétractable et pilotage par System Tray.
+- **Double onde audio dynamique** : `CircularWaveWidget` affiche une onde polaire fixe (sans rotation) modulée par le spectre FFT réel à 24 bandes, complétée d'une seconde onde en opposition de phase colorée par décalage de teinte (+120°).
+- **Moteurs IA** : **Gemini** (`gemini-flash-lite-latest`, défaut), **Groq** (Whisper + LLM) et **BYOK** (deux étages HTTP vers un endpoint compatible OpenAI).
+- **Phrase Magique et mode commande Tier 1** : bascule vocale « Evo changement de mode », buffer local, correction du dernier mot, épellation, annulation, envoi, volume.
+- **Raccourcis clavier globaux et manette Xbox XInput** : modes *Hold* (push-to-talk) ou *Toggle*.
+- **Audio Ducking** : atténuation temporaire du volume système pendant l'écoute, avec restauration garantie dans un bloc `finally`.
+- **Traitement linguistique** : trois registres (Formel/Courrier, Standard, Familier/Gaming), prompt personnalisé, nettoyage de ponctuation, dictionnaire personnel, modération locale (masquer / remplacer / bloquer).
+- **Injection Windows** : presse-papiers/collage ou frappe simulée, détection du focus éditable (UI Automation avec repli Win32), validation optionnelle par `Entrée`.
 
-### 3. Mode Commande Vocal (Tier 1) & Halo Arc-en-Ciel
-- **Activation** : prononcez la phrase magique **« Evo changement de mode »** (tolérance phonétique et distance de Levenshtein ≤ 2) pour basculer en Mode Commande.
-- **Identité visuelle dédiée** : halo **arc-en-ciel HSV animé** (~30 FPS uniquement lorsqu'il est actif) avec respiration douce (`±15 %`, période `2 s`) et fondus d'entrée/sortie de `300 ms` sur la bordure, la teinte acrylique, l'onde vocale et la languette repliée. La vitesse du cycle est réglable dans l'onglet *Apparence* (`2,0 s – 8,0 s`, défaut `3,5 s`). L'état `erreur` conserve la priorité absolue en rouge uni.
-- **Commandes vocales disponibles sur le tampon local** :
-  - *Dictée libre* : accumule les phrases dans le tampon local sans injection immédiate.
-  - **`envoie`** / **`valide`** / **`send`** : nettoie, applique le post-traitement et injecte le contenu du tampon, puis le vide.
-  - **`annule`** / **`efface`** / **`cancel`** : vide le tampon sans rien injecter.
-  - **`remplace le dernier mot par <X>`** : corrige le dernier mot du tampon.
-  - **`épelle le dernier mot`** ou **`épelle le mot précédent`** : dictez lettre par lettre avec l'alphabet phonétique fusionné **OTAN + français** (ex. *« Québec William Echo Nicolas »* → `qwen`) ; le mot corrigé est appris silencieusement dans `dictionary_personal.json`.
-  - **`volume +`** / **`volume -`** : ajuste le volume principal Windows.
-  - **Sortie du mode commande** : répétez la phrase magique, dites **`repasse en dictée`**, appuyez sur **`Échap`** ou faites un **clic droit** sur le HUD (sans expiration automatique par défaut, `COMMAND_MODE_TIMEOUT_SEC = 0`).
+## Pipeline vocal et moteurs IA
 
-### 4. Styles de réponse, Dictionnaire & Modération 100 % locale
-- **Registres LLM** (via le badge drapeau du HUD) : **Standard**, **Formel / Courrier**, **Familier / Gaming** et **Personnalisé** (fenêtre modale multiligne dédiée).
-- **Nettoyage de ponctuation** : consigne anti-ponctuation sur pauses de réflexion + suppression locale du point final isolé sur les segments courts (< 8 mots).
-- **Dictionnaire personnel** (`dictionary_personal.json`) : corrections STT éditables et sensibles ou non à la casse.
-- **Modération 100 % locale** (aucun filtrage envoyé au LLM) :
-  - 3 modes : `mask` (`***`), `replace` (équivalent neutre) ou `block` (blocage de la phrase).
-  - Séparation propre dans `%APPDATA%\STTEvo+` entre la base anglaise LDNOOBW en lecture seule (`moderation_base_en.json`, mise à jour à la demande) et vos règles/regex personnalisées (`filters_user.json`), avec détection des variantes (leetspeak, espaces, séparateurs).
+Le pipeline est **100 % batch** : vous parlez, terminez votre segment, puis l'application envoie l'audio au moteur choisi et injecte le texte final. Le délai dépend de la connexion, du fournisseur et de la durée du segment. Le streaming continu et Azure Speech ont été supprimés.
 
-### 5. Audio, Sons de déclenchement & Contrôles
-- **Microphones WASAPI uniquement** (dédoublonnés), gain logiciel (`MIC_GAIN`), contrôle du volume d'entrée micro Windows synchronisé entre le HUD et les paramètres (`pycaw`), et **Audio Ducking** automatique pendant la capture avec restauration garantie.
-- **4 événements sonores personnalisables** (`dictation_start`, `dictation_stop`, `command_enter`, `command_exit`) : bips UI doux Windows 11 par défaut dans `assets/sounds/`, sélection de fichiers `.wav` personnalisés, volume global, lecture asynchrone non superposable (`QSoundEffect`) et repli silencieux vers le son par défaut si un fichier personnalisé est introuvable.
-- **Raccourcis globaux & Manette** : clavier global (`pynput`, défaut `F8`) et manette Xbox (`XInput` via `ctypes`, défaut `R_THUMB`) en mode *Hold* (Push-to-Talk) ou *Toggle*.
-- **Sécurité des clés API** : chiffrement inline **Windows DPAPI** (`dpapi:<base64>`) directement dans `config.json` (repli `plain` configurable) et masquage automatique des secrets dans les journaux.
+| Moteur | Pipeline | Particularités |
+|---|---|---|
+| **Gemini** (défaut) | Un appel multimodal audio → texte via `google-genai` | Modèle : `gemini-flash-lite-latest` |
+| **Groq** | Whisper (`whisper-large-v3-turbo`) puis LLM (`qwen/qwen3.8-27b`) | Deux appels batch ; modèles configurables |
+| **BYOK** | Audio → texte via Gemini ou Groq, puis appel HTTP vers l'endpoint choisi | Endpoint, clé et modèle libres ; API OpenAI Chat Completions, sans SDK `openai` |
 
----
+**Exclusions explicites** : Azure Speech, streaming vocal temps réel, Gemma en STT, Ollama / llama.cpp / LM Studio, SDK `openai` pour BYOK.
 
-## 🛠️ Prérequis & Installation (Windows 11)
+## Prérequis
 
-- **Système** : Windows 11 (recommandé pour le rendu Desktop Acrylic DWM ; repli opaque fonctionnel sous Windows 10)
-- **Python** : **Python 3.10+** disponible dans le `PATH`
+- **Windows 11** (build 22621 ou supérieur recommandé pour le backdrop DWM natif).
+- **Python 3.12** installé et accessible dans le `PATH`.
+- **PyQt6** et les autres dépendances listées dans [`requirements.txt`](requirements.txt), installées dans l'environnement virtuel `.venv`.
+- Un microphone fonctionnel.
+- Une connexion Internet et une clé API pour le moteur cloud choisi (Gemini, Groq ou BYOK).
 
-### Lancement rapide (recommandé)
-Double-cliquez sur le lanceur Windows ou exécutez-le depuis un terminal :
+## Installation et lancement
 
-```bat
-speech_to_translate\run_speech_to_translate.bat
+### Installation automatique (recommandée)
+
+Depuis PowerShell, à la racine du dépôt :
+
+```powershell
+git clone https://github.com/A-X3L/STTEvo-plus.git
+cd STTEvo-plus
+.\run_speech_to_translate.bat
 ```
 
-Ce script crée automatiquement un environnement virtuel portable (`.venv`), installe les dépendances de `speech_to_translate/requirements.txt` et démarre l'application sans fenêtre console (`pythonw.exe`). Ajoutez `--console` pour afficher les logs en direct dans le terminal.
+Au premier lancement, le lanceur crée l'environnement virtuel `.venv`, met à jour `pip`, installe les dépendances de `requirements.txt` puis démarre l'application en mode sans console (`pythonw`).
+
+### Lancement avec console (débogage)
+
+```powershell
+.\run_speech_to_translate.bat --console
+```
+
+### Vérification sans ouvrir l'interface
+
+```powershell
+.\run_speech_to_translate.bat --console --check
+```
+
+Le mode `--check` charge la configuration et exécute la validation statique sans lancer l'interface ni les écouteurs matériels.
 
 ### Installation manuelle
 
 ```powershell
-cd speech_to_translate
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python main.py
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py
 ```
 
----
+## Configuration initiale
 
-## ⚙️ Configuration rapide
+Tous les réglages se font depuis l'**Atelier de Configuration** (icône System Tray ou double-clic sur l'icône) :
 
-1. Au lancement, l'icône apparaît dans le **System Tray** (zone de notification Windows) et le **HUD** s'affiche sur le bord supérieur de l'écran.
-2. Faites un **clic droit** sur l'icône du System Tray (ou double-clic) → **Atelier de Configuration...** (7 onglets : *Général & Langues*, *Moteurs IA*, *Audio & Micro*, *Raccourcis & Mode*, *Dictionnaire & Modération*, *Apparence*, *Aide*).
-3. Dans l'onglet **Moteurs IA**, renseignez votre clé API (**Gemini**, **Groq** ou **BYOK**) et cliquez sur **Tester la connexion**.
-4. Cliquez sur le **drapeau** du HUD pour choisir la langue cible et le style de réponse.
+1. Choisir le moteur IA et renseigner la clé API (et les paramètres BYOK éventuels).
+2. Choisir la langue cible et les langues personnalisées.
+3. Sélectionner le microphone, le gain et le volume micro Windows.
+4. Configurer le raccourci clavier, le bouton manette, le mode d'écoute (`hold` / `toggle`), l'injection et l'option `Entrée` automatique.
+5. Régler le HUD : ancrage, mode flottant, opacité Acrylic, accent Windows ou personnalisé, image de fond et sons.
+6. Configurer le mode commande et la Phrase Magique.
+7. Ajuster le dictionnaire personnel et la modération.
 
-> La liste complète des clés `config.json` est documentée dans [`docs/config-schema.md`](docs/config-schema.md).
+Les réglages sont persistés dans `config.json`. Sous Windows, les clés API sont chiffrées par **DPAPI** (`dpapi:` + base64) par défaut. Le stockage en clair (`KEY_STORAGE = "plain"`) existe uniquement comme repli de débogage. Le détail des clés et des migrations figure dans [`docs/config-schema.md`](docs/config-schema.md).
 
----
+## Utilisation
 
-## 📁 Architecture du projet
+1. Placer le focus dans le champ texte de l'application cible.
+2. Déclencher l'écoute avec le raccourci configuré (par défaut `F8`) ou le bouton manette configuré (par défaut `R_THUMB`).
+3. Parler dans le microphone.
+4. Terminer le segment selon le mode d'écoute.
+5. Attendre la transcription et le traitement batch.
+6. STTEvo+ injecte automatiquement le texte final dans le champ actif.
+
+La qualité dépend du signal audio, du moteur choisi, du contexte et de la capacité de l'application cible à accepter une injection Windows standard.
+
+## Phrase Magique et mode commande
+
+La phrase magique par défaut est **« Evo changement de mode »** (normalisation minuscule et sans accents). Elle bascule entre dictée et mode commande lorsque l'option est activée.
+
+En mode commande, les phrases s'accumulent dans un tampon local sans injection immédiate. Les commandes Tier 1 opèrent sur ce tampon : correction du dernier mot, épellation et apprentissage du dictionnaire, annulation, envoi, réglage du volume et retour à la dictée (phrase de sortie, touche `Échap`, clic droit sur le HUD). Les commandes visuelles par lecture d'écran relèvent du Compagnon OCR, hors périmètre de STTEvo+.
+
+Voir [`docs/description-fork-sttevo+.md`](docs/description-fork-sttevo+.md) et `core/command_mode.py` pour le détail.
+
+## HUD Acrylic Windows 11
+
+L'interface utilise exclusivement **PyQt6** et les API DWM Windows via `ctypes` (`ui/acrylic.py`). Le flou n'est jamais simulé par une stylesheet.
+
+- **Windows 11 (build ≥ 22621)** : les fenêtres `HudDrawerWindow` et `HudTabWindow` sont **non layered** (`WA_TranslucentBackground = False`) ; le backdrop DWM natif (`DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW`) fournit le matériau Desktop Acrylic. `SetWindowCompositionAttribute` n'est pas appelé lorsque le backdrop est accepté (`S_OK`). Sur build ≥ 26100, l'alpha du bitmap de redirection est activé (`DWMWA_REDIRECTIONBITMAP_ALPHA`).
+- **Windows 10 (build < 22621)** : repli historique `WS_EX_LAYERED` + `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`.
+- **Voile et opacité** : le curseur `ACRYLIC_OPACITY` module le voile RGBA peint par-dessus le matériau via une courbe non linéaire (`compute_acrylic_tint_alpha`), sans jamais masquer le flou DWM.
+- **Mode flottant** : coins arrondis (préférence DWM + bordure et clipping arrondis Qt) ; en mode ancré, coins carrés.
+- **Image de fond et accent** : image optionnelle en transparence et accent synchronisé sur Windows ou personnalisé.
+- **Prérequis système** : dans Windows, « Paramètres > Personnalisation > Couleurs > Effets de transparence » doit être activé ; sinon Windows remplace l'Acrylic par un aplat opaque quel que soit le réglage.
+- Les autres fenêtres (Atelier, Aide, sélecteur de langue) restent opaques.
+
+Le rendu DWM dépend du compositeur Windows : la validation automatisée doit être complétée par un contrôle visuel sur la machine cible.
+
+## Raccourcis clavier et manette Xbox
+
+- **Raccourci clavier global** configurable via `pynput` (défaut `F8`), en mode *Hold* (maintenir pour parler) ou *Toggle* (basculer).
+- **Manette Xbox** via XInput (`ctypes`) : bouton configurable (défaut `R_THUMB`), combinaisons multi-boutons possibles.
+- **Sourdine** : bouton micro du HUD ou entrée du menu System Tray.
+
+## Validation et tests
+
+Depuis la racine du dépôt, avec le venv du projet :
+
+### Compilation statique
+
+```powershell
+Get-ChildItem main.py, config.py, core\*.py, ui\*.py, tools\*.py, tests\*.py |
+  ForEach-Object { .\.venv\Scripts\python.exe -m py_compile $_.FullName }
+```
+
+### Tests unitaires
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+### Diagnostic DWM (lecture seule)
+
+```powershell
+.\.venv\Scripts\python.exe tools\diag_dwm.py
+```
+
+Le rapport est écrit dans `tools\diag_dwm_report.txt` : HRESULT des appels, attributs effectifs et styles étendus. Sur Windows 11, attendre `WS_EX_LAYERED : NON`, `DWMWA_SYSTEMBACKDROP_TYPE = 3`, `DwmSetWindowAttribute(38)` en `S_OK` et `SetWindowCompositionAttribute` non exécuté.
+
+### Test de stabilité Acrylic (exécution réelle)
+
+```powershell
+.\.venv\Scripts\python.exe tools\test_acrylic_stability.py --duration 15
+```
+
+Le test ouvre le HUD ancré et flottant, la languette, l'Atelier de Configuration, exerce l'Audio Ducking et des workers COM. Sur Windows 11, il vérifie l'absence de `WS_EX_LAYERED` sur les deux fenêtres HUD, le backdrop `3`, les coins et le mode sombre ; sur Windows 10, le chemin layered + gradient SWCA. Résultat attendu : code de sortie `0` (`0x00000000`), aucune erreur ni avertissement `WS_EX_LAYERED`.
+
+### Contrôle visuel manuel (Windows 11)
+
+À effectuer sur un bureau où les effets de transparence sont activés :
+
+- [ ] Curseur d'opacité : `ACRYLIC_OPACITY = 0.10` nettement plus translucide que `0.90`.
+- [ ] Image de fond activée (`BG_IMAGE_OPACITY = 0.35`) visible en transparence par-dessus l'Acrylic.
+- [ ] Accent : mode `windows` (accent système) et mode `custom` (couleur choisie prioritaire).
+- [ ] Fenêtres et états : tiroir ancré (`top` / `left` / `right`), languette, tiroir flottant à coins arrondis sans bordure carrée, distinction nette entre repos, écoute, transcription, erreur et commande.
+
+## Sécurité et données
+
+- Les segments audio sont envoyés au fournisseur IA cloud sélectionné : **STTEvo+ n'est pas une solution STT entièrement locale**.
+- Les conditions de traitement et de conservation dépendent du fournisseur ; vérifier sa politique avant d'envoyer des données sensibles.
+- Les clés API sont protégées par DPAPI par défaut et masquées dans les journaux.
+- Le dictionnaire personnel et les règles de modération sont des fichiers JSON locaux, sans secret.
+- Ne pas partager `config.json` sans vérification préalable : il contient des paramètres personnels et des clés chiffrées.
+
+## Arborescence
 
 ```text
-speech_to_translate/
-├── main.py                          # Point d'entrée, mutex instance unique, migration & mode --check
-├── config.py                        # Configuration thread-safe, i18n FR/EN, hud_bridge, DPAPI
-├── config.json                      # Paramètres persistants
-├── requirements.txt                 # Dépendances Python
-├── run_speech_to_translate.bat      # Lanceur Windows (venv + pythonw)
-├── dictionary_personal.json         # Dictionnaire personnel de corrections STT
-├── filters.json                     # Modèle/repli de filtres de modération
-├── assets/sounds/                   # Sons WAV Windows 11 par défaut (4 événements)
+STTEvo-plus/
+├── main.py                         # Point d'entrée, mutex instance unique, garde-fou headless
+├── config.py                       # Configuration thread-safe, i18n FR/EN, hud_bridge, DPAPI
+├── config.json                     # Paramètres persistants (clés chiffrées dpapi:)
+├── requirements.txt                # Dépendances Python
+├── run_speech_to_translate.bat     # Lanceur Windows (venv + python/pythonw)
+├── README.md                       # Ce document
+├── AGENTS.md                       # Règles d'architecture et de développement
+├── dictionary_personal.json        # Dictionnaire personnel
+├── filters.json                    # Modération locale
+├── assets/
+│   ├── icons/                      # Icônes SVG
+│   └── sounds/                     # Sons d'événements
 ├── core/
-│   ├── api.py                       # Pipeline batch thread-safe (TranslationPipeline)
-│   ├── audio.py                     # Capture WASAPI, spectre FFT 24 bandes & AudioDucker pycaw
-│   ├── byok_speech.py               # Client BYOK 2 étages HTTP & test de connexion
-│   ├── command_mode.py              # Mode commande Tier 1, phrase magique & épellation phonétique
-│   ├── flags.py                     # Téléchargement asynchrone et cache des drapeaux
-│   ├── groq_speech.py               # Client Groq batch (Whisper + LLM)
-│   ├── injector.py                  # Injection Presse-papiers+Ctrl+V / SendInput Unicode Win32
-│   ├── inputs.py                    # Raccourcis clavier globaux pynput & manette Xbox XInput
-│   ├── security.py                  # Chiffrement DPAPI Windows & rédaction des secrets
-│   ├── sounds.py                    # Lecteur QSoundEffect non bloquant et non superposable
-│   └── text_processing.py           # Prompts styles, ponctuation, dictionnaire & modération locale
+│   ├── api.py                      # Pipeline de traduction thread-safe
+│   ├── audio.py                    # Capture micro + Audio Ducking (pycaw)
+│   ├── byok_speech.py              # Client BYOK 2 étages HTTP
+│   ├── command_mode.py             # Phrase Magique et commande Tier 1
+│   ├── flags.py                    # Cache et téléchargement des drapeaux
+│   ├── groq_speech.py              # Client Groq batch (Whisper + LLM)
+│   ├── injector.py                 # Focus Windows et injection texte
+│   ├── inputs.py                   # Raccourcis pynput + manette Xbox XInput
+│   ├── security.py                 # Chiffrement DPAPI
+│   ├── sounds.py                   # Retours sonores
+│   └── text_processing.py          # Styles, ponctuation, dictionnaire, filtres
 ├── ui/
-│   ├── acrylic.py                   # API DWM Acrylic + courbe d'opacité non linéaire
-│   ├── activity_state.py            # Source unique d'état, accent Windows & halo arc-en-ciel 30 FPS
-│   ├── circular_wave_widget.py      # Onde vocale polaire pilotée par le spectre FFT réel
-│   ├── dock_geometry.py             # Géométrie d'ancrage (top/left/right) & mode flottant
-│   ├── help.py                      # Panneau d'aide intégré bilingue FR/EN
-│   ├── hud.py                       # HudDrawerWindow, HudTabWindow, HudWindow & TrayController
-│   ├── language_dialog.py           # Sélecteur de langue cible, styles & prompt personnalisé
-│   └── settings.py                  # Atelier de Configuration (7 onglets)
+│   ├── acrylic.py                  # Helpers DWM (config, peinture, topmost)
+│   ├── activity_state.py           # État visuel unique + accent Windows
+│   ├── circular_wave_widget.py     # Double onde polaire (spectre FFT réel)
+│   ├── dock_geometry.py            # Positionnement HUD (top/left/right/floating)
+│   ├── help.py                     # Panneau d'aide bilingue
+│   ├── hud.py                      # HUD (tiroir + languette) + System Tray
+│   ├── language_dialog.py          # Sélecteur de langue et styles LLM
+│   └── settings.py                 # Atelier de Configuration
 ├── tools/
-│   └── diag_dwm.py                  # Outil diagnostic DWM autonome (génère diag_dwm_report.txt)
-└── tests/
-    └── test_core_logic.py           # Suite de tests unitaires
+│   ├── diag_dwm.py                 # Diagnostic DWM autonome (lecture seule)
+│   └── test_acrylic_stability.py   # Test d'exécution réelle Windows 11
+├── tests/
+│   └── test_core_logic.py          # Tests unitaires
+└── docs/
+    ├── config-schema.md            # Schéma des clés config.json
+    ├── description-fork-sttevo+.md # Description fonctionnelle du fork
+    └── architecture-tandem.md      # Contexte écosystème (Phases 2-3)
 ```
+
+Le dossier `src/` présent à la racine contient des artefacts web historiques : il ne fait **pas** partie de l'application active et ne doit pas être utilisé ni étendu.
+
+## Périmètre et limites
+
+- STTEvo+ gère la voix **sortante** : capture, transcription/traduction, personnalisation et injection.
+- Le **Compagnon OCR / Vision** destiné à lire les messages reçus est un projet séparé (architecture tandem), non livré dans cette application.
+- Aucune saisie textuelle dans l'interface principale.
+- Pas de streaming vocal continu, pas de moteur IA local, pas d'injection simultanée dans plusieurs fenêtres.
+- La reconnaissance et la traduction ne sont pas garanties parfaites.
+- L'opacité de base du matériau Acrylic est fixée par Windows ; le curseur module le voile peint au-dessus.
+
+## Documentation
+
+- [`AGENTS.md`](AGENTS.md) — architecture autorisée, règles de développement, validation et interdictions.
+- [`docs/config-schema.md`](docs/config-schema.md) — options de `config.json`, valeurs et migrations.
+- [`docs/description-fork-sttevo+.md`](docs/description-fork-sttevo+.md) — fonctions et différences du fork.
+- [`docs/architecture-tandem.md`](docs/architecture-tandem.md) — séparation STTEvo+ / Compagnon OCR et phases futures.
 
 ---
 
-## 🧪 Tests, Diagnostics & Packaging `.exe`
-
-### Vérification statique et tests unitaires
-Depuis la racine du dépôt :
-
-```bash
-python -m py_compile speech_to_translate/main.py speech_to_translate/config.py speech_to_translate/core/*.py speech_to_translate/ui/*.py
-python -m unittest speech_to_translate/tests/test_core_logic.py -v
-python speech_to_translate/main.py --check
-```
-
-### Diagnostic DWM Acrylic (Windows 11)
-Pour vérifier les attributs appliqués par le compositeur DWM (`WS_EX_LAYERED`, `DWMWA_SYSTEMBACKDROP_TYPE`, `SetWindowCompositionAttribute`) :
-
-```powershell
-python speech_to_translate\tools\diag_dwm.py
-```
-
-Le rapport détaillé est écrit dans `speech_to_translate/tools/diag_dwm_report.txt`.
-
-### Packaging autonome via PyInstaller (Windows)
-Les chemins de ressources (`ASSETS_DIR`, `SOUNDS_DIR`) utilisent `BUNDLE_DIR` (`sys._MEIPASS` en mode *frozen*). Exemple de compilation en exécutable unique :
-
-```powershell
-pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed ^
-  --name "STTEvo+" ^
-  --add-data "speech_to_translate\assets;assets" ^
-  --add-data "speech_to_translate\dictionary_personal.json;." ^
-  --add-data "speech_to_translate\filters.json;." ^
-  speech_to_translate\main.py
-```
-
----
-
-## 🤝 Écosystème Tandem (Feuille de route)
-
-**STTEvo+** constitue le pilier **Dictée & Émission** d'une architecture modulaire en tandem (cf. [`docs/Architecture en Tandem _ Répartition Modulaire entre STTEvo+ et le Compagnon OCR.md`](docs/Architecture%20en%20Tandem%20_%20R%C3%A9partition%20Modulaire%20entre%20STTEvo+%20et%20le%20Compagnon%20OCR.md)). Le futur **Compagnon OCR** prendra en charge la lecture d'écran entrante et les commandes vocales spatiales (Tier 2) via un bus IPC local sans impact sur la latence de dictée.
+**STTEvo+ : parler, traduire, puis injecter le texte final dans le champ Windows actif, sans interface web ni intégration spécifique à l'application cible.**

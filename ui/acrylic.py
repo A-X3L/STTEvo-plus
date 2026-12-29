@@ -1,21 +1,28 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import sys
 from ctypes import wintypes
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 
+_logger = logging.getLogger(__name__)
+
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWA_SYSTEMBACKDROP_TYPE = 38
+DWMWA_REDIRECTIONBITMAP_ALPHA = 39  # Windows 11 build >= 26100
 
 DWMWCP_DEFAULT = 0
 DWMWCP_DONOTROUND = 1
 DWMWCP_ROUND = 2
 
 DWMSBT_TRANSIENTWINDOW = 3  # Windows 11 Acrylic
+
+WINDOWS_11_MIN_BUILD = 22621
+REDIRECTIONBITMAP_ALPHA_MIN_BUILD = 26100
 
 
 class _MARGINS(ctypes.Structure):
@@ -68,13 +75,23 @@ def _build_dwm_gradient_abgr(acrylic_opacity: float) -> int:
     return (dwm_alpha << 24) | (0x20 << 16) | (0x1A << 8) | 0x18
 
 
+def uses_native_win11_backdrop() -> bool:
+    """True uniquement sur Windows 11 (build >= 22621) où le backdrop DWM natif remplace le chemin layered."""
+    try:
+        if sys.platform != "win32":
+            return False
+        return int(sys.getwindowsversion().build) >= WINDOWS_11_MIN_BUILD
+    except Exception:
+        return False
+
+
 def configure_dwm_acrylic_window(
     hwnd: int,
     rounded_corners: bool,
     no_activate: bool = True,
     acrylic_opacity: float = 0.72,
 ) -> bool:
-    """Applique le flou acrylique Windows 11/10 sur le HUD (fenêtres layered WA_TranslucentBackground)."""
+    """Applique le flou acrylique DWM natif (Windows 11, fenêtre non layered) ou le repli SWCA (Windows 10)."""
     if sys.platform != "win32" or not hwnd:
         return False
     try:
@@ -88,35 +105,63 @@ def configure_dwm_acrylic_window(
             if not (ex_style & WS_EX_NOACTIVATE):
                 user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE)
 
-        dwmapi.DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            ctypes.byref(wintypes.BOOL(True)),
-            ctypes.sizeof(wintypes.BOOL),
-        )
-
-        corner_pref = DWMWCP_ROUND if rounded_corners else DWMWCP_DONOTROUND
-        dwmapi.DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            ctypes.byref(wintypes.DWORD(corner_pref)),
-            ctypes.sizeof(wintypes.DWORD),
-        )
-
-        margins = _MARGINS(-1, -1, -1, -1)
-        dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
-
-        build = sys.getwindowsversion().build
-        if build >= 22621:
+        # HRESULT vérifiés systématiquement (attributs cosmétiques non bloquants).
+        hr_dark = int(
             dwmapi.DwmSetWindowAttribute(
                 hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                ctypes.byref(wintypes.DWORD(DWMSBT_TRANSIENTWINDOW)),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                ctypes.byref(wintypes.BOOL(True)),
+                ctypes.sizeof(wintypes.BOOL),
+            )
+        ) & 0xFFFFFFFF
+        if hr_dark != 0:
+            _logger.debug("DwmSetWindowAttribute(20) HRESULT=0x%08X (non bloquant)", hr_dark)
+
+        corner_pref = DWMWCP_ROUND if rounded_corners else DWMWCP_DONOTROUND
+        hr_corner = int(
+            dwmapi.DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                ctypes.byref(wintypes.DWORD(corner_pref)),
                 ctypes.sizeof(wintypes.DWORD),
             )
+        ) & 0xFFFFFFFF
+        if hr_corner != 0:
+            _logger.debug("DwmSetWindowAttribute(33) HRESULT=0x%08X (coins non appliqués)", hr_corner)
 
-        # Toujours appliquer SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)
-        # avec un alpha très bas découplé de Qt pour éviter tout double voile opaque.
+        margins = _MARGINS(-1, -1, -1, -1)
+        hr_extend = int(dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))) & 0xFFFFFFFF
+        if hr_extend != 0:
+            _logger.debug("DwmExtendFrameIntoClientArea HRESULT=0x%08X", hr_extend)
+
+        if uses_native_win11_backdrop():
+            backdrop_hr = int(
+                dwmapi.DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    ctypes.byref(wintypes.DWORD(DWMSBT_TRANSIENTWINDOW)),
+                    ctypes.sizeof(wintypes.DWORD),
+                )
+            ) & 0xFFFFFFFF
+            if backdrop_hr == 0:
+                if int(sys.getwindowsversion().build) >= REDIRECTIONBITMAP_ALPHA_MIN_BUILD:
+                    # Autorise l'alpha du bitmap de redirection (fenêtre non layered, build >= 26100).
+                    dwmapi.DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_REDIRECTIONBITMAP_ALPHA,
+                        ctypes.byref(wintypes.BOOL(True)),
+                        ctypes.sizeof(wintypes.BOOL),
+                    )
+                return True
+            # Backdrop refusé par DWM : repli sur SetWindowCompositionAttribute ci-dessous.
+            _logger.debug(
+                "DwmSetWindowAttribute(38) HRESULT=0x%08X : repli SetWindowCompositionAttribute",
+                backdrop_hr,
+            )
+
+        # Repli Windows 10 (build < 22621) ou backdrop refusé :
+        # SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) avec alpha bas
+        # découplé du voile Qt pour éviter tout double voile opaque.
         gradient_abgr = _build_dwm_gradient_abgr(acrylic_opacity)
         accent = _ACCENT_POLICY(4, 2, gradient_abgr, 0)
         data = _WINDOWCOMPOSITIONATTRIBDATA(
@@ -172,12 +217,28 @@ def paint_acrylic_backdrop(
     command_halo: float = 0.0,
     command_halo_color: QColor | None = None,
     command_pulse: float = 1.0,
+    rounded_corners: bool = False,
+    corner_radius: float = 8.0,
 ) -> None:
-    """Peint un voile Qt calibré non linéairement par-dessus le flou acrylique DWM."""
+    """Peint un voile Qt calibré non linéairement par-dessus le flou acrylique DWM.
+
+    Le chemin par défaut (rounded_corners=False) n'utilise que fillRect/drawRect.
+    Avec rounded_corners=True, le voile est clippé via QPainterPath.addRoundedRect et
+    la bordure est tracée par drawRoundedRect (import local pour les stubs de test).
+    """
     painter.save()
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
     painter.fillRect(rect, QColor(0, 0, 0, 0))
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+
+    clip_radius = 0.0
+    if rounded_corners:
+        from PyQt6.QtGui import QPainterPath
+
+        clip_radius = max(0.0, float(corner_radius))
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(rect, clip_radius, clip_radius)
+        painter.setClipPath(clip_path)
 
     tint_alpha = compute_acrylic_tint_alpha(acrylic_opacity)
     base_tint = QColor(24, 26, 32, tint_alpha)
@@ -257,5 +318,9 @@ def paint_acrylic_backdrop(
 
     painter.setPen(QPen(border_col, border_w))
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawRect(rect.adjusted(0.5, 0.5, -0.5, -0.5))
+    border_rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+    if rounded_corners:
+        painter.drawRoundedRect(border_rect, clip_radius, clip_radius)
+    else:
+        painter.drawRect(border_rect)
     painter.restore()

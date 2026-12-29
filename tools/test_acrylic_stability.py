@@ -70,6 +70,13 @@ def _verify_acrylic_surface(
         errors.append(f"{label}: configure_dwm_acrylic_window() a retourné False")
 
     if build >= 22621:
+        ex_style = _get_ex_style(hwnd)
+        if ex_style & WS_EX_LAYERED:
+            errors.append(
+                f"{label}: WS_EX_LAYERED actif sur Windows 11 "
+                "(attendu non layered pour le backdrop DWM natif)"
+            )
+
         ok_dark, val_dark = _query_dwm_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.c_int)
         if not ok_dark or val_dark != 1:
             errors.append(f"{label}: DWMWA_USE_IMMERSIVE_DARK_MODE={val_dark} (attendu 1)")
@@ -166,7 +173,6 @@ def main(argv: list[str] | None = None) -> int:
     build = int(getattr(sys.getwindowsversion(), "build", 0))
     acrylic_opacity = float(config_module.get_config("ACRYLIC_OPACITY", 0.72))
     errors: list[str] = []
-    warnings: list[str] = []
 
     app = QApplication([sys.argv[0]])
     app.setQuitOnLastWindowClosed(False)
@@ -217,10 +223,6 @@ def main(argv: list[str] | None = None) -> int:
         build=build,
         errors=errors,
     )
-    if build >= 22621 and (_get_ex_style(drawer_hwnd) & WS_EX_LAYERED):
-        warnings.append(
-            "HUD Win11 encore déclaré WS_EX_LAYERED (hors périmètre correctif COM, non bloquant)"
-        )
 
     # Exerce le ducking audio (COM render) une fois de façon séquentielle.
     try:
@@ -353,8 +355,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Volume micro initial : {original_mic_volume}")
     print(f"Ticks UI exécutés    : {ticks['count']}")
     print(f"Threads COM restants : {sum(1 for t in threading.enumerate() if t.name.startswith('stability_com_worker'))}")
-    for warning in warnings:
-        print(f"[AVERTISSEMENT] {warning}")
     if errors:
         print("ÉCHEC :")
         for err in errors:

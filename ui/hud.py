@@ -41,6 +41,7 @@ from ui.acrylic import (
     configure_dwm_acrylic_window,
     paint_acrylic_backdrop,
     place_topmost_over_taskbar,
+    uses_native_win11_backdrop,
 )
 from ui.activity_state import COLOR_MUTED, ActivityState
 from ui.circular_wave_widget import CircularWaveWidget
@@ -224,7 +225,11 @@ class HudTabWindow(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # Windows 11 : non layered (backdrop DWM natif). Windows 10 : layered + SWCA.
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            not uses_native_win11_backdrop(),
+        )
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -384,7 +389,11 @@ class HudDrawerWindow(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # Windows 11 : non layered (backdrop DWM natif). Windows 10 : layered + SWCA.
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            not uses_native_win11_backdrop(),
+        )
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -653,6 +662,7 @@ class HudDrawerWindow(QWidget):
             command_halo=self._state.command_halo_intensity,
             command_halo_color=self._state.command_halo_color(),
             command_pulse=self._state.command_pulse_factor,
+            rounded_corners=self._rounded_corners,
         )
         p.end()
 

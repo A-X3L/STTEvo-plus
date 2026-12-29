@@ -14,7 +14,7 @@ Avant toute intervention, lire dans cet ordre :
 4. `docs/description-fork-sttevo+.md` — description fonctionnelle du fork (3.0 à 3.9)
 5. `docs/architecture-tandem.md` — contexte écosystème (Phase 2-3, hors scope Phase 1)
 
-**Interdit de lire** : `README.md` à la racine (obsolète, banni — il ne reflète pas l'état du fork).
+`README.md` à la racine est maintenu à jour (présentation, fonctionnalités, installation, lancement, validation) : il peut être lu et cité, mais il ne remplace jamais `AGENTS.md`, `docs/config-schema.md` ni `docs/description-fork-sttevo+.md` pour les spécifications techniques et les interdictions.
 
 ---
 
@@ -98,6 +98,7 @@ STTEvo-plus/                         # Racine du dépôt (à plat)
 ├── dictionary_personal.json         # Dictionnaire personnel (corrections STT)
 ├── filters.json                     # Modération locale (mots + regex par catégorie)
 ├── run_speech_to_translate.bat      # Lanceur Windows (venv + pythonw)
+├── README.md                        # Présentation, installation, lancement, validation
 ├── AGENTS.md                        # Règles et cadrage des agents
 ├── assets/
 │   ├── icons/
@@ -179,18 +180,18 @@ Inspecter les stylesheets Qt (QSS), palettes et autoFillBackground : aucun fond 
 
 Les couleurs RGBA sont autorisées pour les widgets enfants, mais les zones nécessitant une lisibilité stricte (champs de saisie, tableaux) restent opaques.
 
-Qt.WA_TranslucentBackground uniquement en combinaison avec FramelessWindowHint, et uniquement sur Windows 10 (build < 22621) — voir §4.B.4.
+Qt.WA_TranslucentBackground uniquement en combinaison avec FramelessWindowHint, et uniquement sur Windows 10 (build < 22621) — voir §4.B.4. Sur Windows 11, `WA_TranslucentBackground = False` (setAttribute(..., False)) est obligatoire sur les fenêtres HUD.
 
-Formule de teinte dans paint_acrylic_backdrop() : tint_alpha = int(round(15 + 90 * clamped_op)) (à ACRYLIC_OPACITY=0.72 → 80/255 ≈ 31 %). Contrainte stricte : tint_alpha ∈ [70, 110] à 0.72, jamais > 130 sur [0.10, 0.95]. Un tint_alpha trop élevé masque le flou DWM (bug historique).
+Formule de teinte dans paint_acrylic_backdrop() : courbe non linéaire `compute_acrylic_tint_alpha(op) = int(round(10 + 116 * norm ** 1.48))` avec `norm = clamp((op - 0.08) / 0.88, 0.0, 1.0)` (à ACRYLIC_OPACITY=0.72 → ~82/255 ≈ 32 % ; à 0.10 → 10/255). Contrainte stricte : tint_alpha ∈ [70, 110] à 0.72, jamais > 130 sur [0.10, 0.95]. Un tint_alpha trop élevé masque le flou DWM (bug historique).
 
 #### 4.B.4 — Séparation Windows 10 / Windows 11 (CRITIQUE)
 La stratégie acrylique dépend de sys.getwindowsversion().build (helper uses_native_win11_backdrop() dans ui/acrylic.py) :
 
 **Windows 11 (build ≥ 22621) — pipeline officiel natif, fenêtre NON layered :**
-- WA_TranslucentBackground est DÉSACTIVÉ (setAttribute(..., False)) sur HudDrawerWindow et HudTabWindow. En effet WA_TranslucentBackground force WS_EX_LAYERED, ce qui bloque le flou acrylique natif (tuile gris opaque identique à 10 % et 100 %).
-- Séquence appliquée par configure_dwm_acrylic_window() : DwmExtendFrameIntoClientArea(hwnd, marges -1) + DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_TRANSIENTWINDOW=3) + DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE=33, 2).
+- WA_TranslucentBackground est DÉSACTIVÉ (setAttribute(..., False)) sur HudDrawerWindow et HudTabWindow, dans `__init__` avant toute création de HWND : `self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, not uses_native_win11_backdrop())`. En effet WA_TranslucentBackground force WS_EX_LAYERED, ce qui bloque le flou acrylique natif (tuile gris opaque identique à 10 % et 100 %). Ne jamais utiliser setWindowOpacity().
+- Séquence appliquée par configure_dwm_acrylic_window() : DwmExtendFrameIntoClientArea(hwnd, marges -1) + DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_TRANSIENTWINDOW=3) + DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE=33, 2). Sur build ≥ 26100, poser aussi DWMWA_REDIRECTIONBITMAP_ALPHA=39 à TRUE après le succès de l'attribut 38.
 - Si DwmSetWindowAttribute(38, 3) retourne S_OK (HRESULT 0x00000000), le pipeline natif est actif : PAS d'appel SetWindowCompositionAttribute. Si DWM refuse le backdrop, repli sur le pipeline SWCA ci-dessous.
-- paintEvent / paint_acrylic_backdrop() ne peint qu'un voile RGBA léger en CompositionMode_Source, d'alpha proportionnel au curseur 10 %..100 % (tint_alpha = compute_acrylic_tint_alpha(), bornes §4.B.3), plus l'image de fond optionnelle et la bordure.
+- paintEvent / paint_acrylic_backdrop() ne peint qu'un voile RGBA léger en CompositionMode_Source, d'alpha proportionnel au curseur 10 %..100 % (tint_alpha = compute_acrylic_tint_alpha(), bornes §4.B.3), plus l'image de fond optionnelle et la bordure. En mode flottant (HudDrawerWindow, `rounded_corners=True`), le voile est clippé via QPainterPath.addRoundedRect (import local) et la bordure est tracée par drawRoundedRect ; le chemin par défaut `rounded_corners=False` reste strictement fillRect/drawRect.
 
 **Windows 10 (build < 22621) — pipeline historique layered, inchangé :**
 - WA_TranslucentBackground reste activé (fenêtre layered WS_EX_LAYERED).
