@@ -9,7 +9,7 @@ Ce document constitue la présentation officielle et la fiche descriptive du for
 Le projet **Speech to Translate Evolution** constitue un utilitaire de bureau local natif Windows 11 dédié à la dictée vocale instantanée, à la traduction automatique et à l'injection de texte sans perte de focus dans les applications actives.
 
 Afin de préserver la stabilité de la branche principale (*main*) et de garantir une version de production parfaitement fonctionnelle pour l'usage quotidien, la création de ce fork via *remix* répond à une stratégie de développement modulaire et sécurisée :
-* **Préservation du socle stable** : La branche d'origine conserve l'intégralité de l'architecture éprouvée (PyQt6, Azure Speech SDK, Google Gemini, Windows 11 DWM Acrylic) sans risque de régression.
+* **Préservation du socle stable** : La branche d'origine conserve son architecture éprouvée, notamment PyQt6, Google Gemini et Windows 11 DWM Acrylic, sans risque de régression.
 * **Espace d'expérimentation isolé** : Le fork **STTEvo+** accueille l'implémentation de nouvelles briques avancées (mode commande par phrase d'activation, édition vocale par épellation, dictionnaire personnel silencieux, styles de registres LLM, filtrage de modération et architecture BYOK).
 
 ---
@@ -22,9 +22,10 @@ Le fork **STTEvo+** s'appuie sur la fondation logicielle robuste établie dans l
   * Tuile translucide en verre dépoli (*Acrylic*, attribut DWM `38` via `dwmapi.dll`) ancrée au bord de l'écran par-dessus la barre des tâches via `screen.geometry()`.
   * Repli automatique sur fond sombre opaque (`#1f1f1f`) avec coins arrondis (`DWMWCP_ROUND`) sous Windows 10 ou en cas d'incompatibilité matérielle.
   * Languette rétractable manuelle (`DockTabWidget`) au ras de l'écran et gestion exclusive des paramètres via le **System Tray** (`QSystemTrayIcon`).
-* **Moteurs de Traduction Duals** :
-  * **Microsoft Azure Speech SDK** : Traduction continue en *streaming* temps réel avec canalisation distincte des partiels (*recognizing* sur HUD uniquement) et des segments validés (*recognized*).
-  * **Google Gemini (`google-genai`)** : Capture audio multimodale en mémoire (`sounddevice` / `numpy`) optimisée pour l'argot *gaming* et la dictée fluide.
+* **Pipeline de traduction batch** :
+  * **Google Gemini (`google-genai`)** : Capture audio multimodale en mémoire (`sounddevice` / `numpy`), optimisée pour l'argot *gaming* et la dictée fluide.
+  * **Groq** : Transcription audio via Whisper, suivie d'un traitement LLM pour la traduction.
+  * **BYOK** : Pipeline configurable utilisant un endpoint compatible avec le format d'API OpenAI.
 * **Injection & Contrôles Globaux** :
   * Détection automatique du champ éditable actif via **Windows UI Automation** (`UIAutomationCore.dll`) et repli **Win32** (`GetGUIThreadInfo`).
   * Injection instantanée via le presse-papiers (`pyperclip` + `Ctrl+V`) ou frappe simulée, suivie de la validation optionnelle `Entrée`.
@@ -38,7 +39,7 @@ Le fork **STTEvo+** s'appuie sur la fondation logicielle robuste établie dans l
 
 ### 3.0. Moteurs Supportés
 
-STTEvo+ abandonne Azure Speech SDK au profit de trois moteurs unifiés,
+STTEvo+ s'appuie sur trois moteurs de traduction unifiés,
 tous compatibles avec les fonctionnalités d'édition (styles, modération,
 dictionnaire personnel) :
 
@@ -48,15 +49,15 @@ dictionnaire personnel) :
 | **Groq** (Whisper + LLM) | Alternative « privacy + vitesse » | 2 appels (Whisper STT → LLM traduction) | Vitesse, 8h/j gratuit, **pas d'entraînement sur les données** |
 | **BYOK** (Claude, DeepSeek, GPT, tout endpoint compatible OpenAI) | Avancé | 2 appels (étage 1 audio→texte + BYOK post-traitement) | N'importe quel LLM |
 
-**Azure Speech est explicitement exclu** : moteur non-LLM, incapable de
-respecter les styles, la modération ou le nettoyage de ponctuation. Le
-garder aurait créé une UX incohérente (options grisées ou inactives selon
-le moteur).
+**Les trois moteurs sont compatibles** avec les fonctionnalités de post-traitement :
+styles, modération, dictionnaire personnel et nettoyage de ponctuation.
+Cette unification évite une expérience utilisateur incohérente où certaines
+options seraient grisées ou inactives selon le moteur sélectionné.
 
-**Perte du streaming assumée** : STTEvo+ passe en 100 % batch (parle →
-relâche → 300-1500 ms → texte). Le streaming Azure n'était de toute façon
-pas exempt de défauts (ponctuation artificielle sur pause) et sa suppression
-simplifie massivement le pipeline.
+**Traitement batch** : STTEvo+ fonctionne en mode batch (parle →
+relâche → traitement → texte). Ce choix unifie les moteurs et permet
+l'application cohérente des styles, de la modération, du dictionnaire
+personnel et du nettoyage de ponctuation.
 
 ### 3.1. Mode Commande & Phrase Magique
 * **Phrase unique** : « Evo changement de mode » (et variantes tolérées :
@@ -107,7 +108,7 @@ simplifie massivement le pipeline.
 * **UI** : intégré à la boîte de dialogue ouverte au clic sur le drapeau
   du HUD (à côté du sélecteur de langue cible) — 3 boutons radio.
 * **Application** : consigne système injectée dans le prompt Gemini / Groq
-  / BYOK. **Azure étant supprimé, tous les moteurs supportent les styles**.
+  / BYOK. Les trois moteurs supportent les styles.
 * **Garantie de sortie brute** : instruction stricte au LLM d'émettre
   uniquement le texte traduit et stylisé, sans préambule ni markdown.
 
@@ -144,15 +145,14 @@ simplifie massivement le pipeline.
 * **Strip local** en post-traitement : suppression d'un point final isolé
   sur segment court (< 8 mots) sans majuscule suivante dans le segment
   concaténé.
-* **Plus de `Speech_SegmentationSilenceTimeoutMs`** : dépendance Azure
-  supprimée.
+* **Segmentation batch** : le pipeline ne dépend pas d'un paramètre de
+  segmentation du silence propre à un moteur de streaming.
 
-### 3.8. Retrait d'Azure Speech (note de migration)
-`core/azure_speech.py`, les clés `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION`
-/ `AZURE_SOURCE_LANG` et toute la logique de streaming continu sont
-**supprimés**. La migration `config.json` doit être fournie dans `main.py`
-au premier lancement (détection des anciennes clés → avertissement
-utilisateur → proposition de migration vers Gemini ou Groq).
+### 3.8. Configuration et migration
+La configuration est centralisée dans `config.json`. Au premier lancement,
+les anciennes clés ou valeurs devenues obsolètes doivent être détectées et
+migrées proprement, avec une information claire de l'utilisateur lorsque
+la migration modifie le comportement du moteur sélectionné.
 
 ---
 
@@ -169,7 +169,7 @@ Dans le souci de maintenir une application réactive, robuste et focalisée sur 
 | Fonctionnalité | Branche Principale (STTEvo Main) | Fork Expérimental (STTEvo+) |
 | :--- | :--- | :--- |
 | **Interface HUD Acrylic DWM** | ✅ Prise en charge native Windows 11 | ✅ Identique + retours lumineux dédiés |
-| **Moteurs d'origine (Azure / Gemini)** | ✅ Streaming Azure & Gemini Flash Lite | ✅ Conservés avec synchronisation à chaud |
+| **Moteurs de traduction** | ✅ Architecture de la branche principale | ✅ Gemini, Groq et BYOK en traitement batch |
 | **Injection UIA & Win32 / Ducking** | ✅ Fonctionnels et stabilisés | ✅ Conservés sans modification |
 | **Mode Commande & Phrase Magique** | ❌ Non présent | 🚀 **Actif (*« Evo, change de mode »*)** |
 | **Édition & Épellation Vocale** | ❌ Non présent | 🚀 **Actif (Remplacement & Table phonétique)** |
