@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import colorsys
 import math
 from dataclasses import dataclass
 
@@ -21,7 +22,28 @@ class _PolarCache:
     band_idx0: np.ndarray
     band_idx1: np.ndarray
     band_frac: np.ndarray
+    band_idx0_opp: np.ndarray
+    band_idx1_opp: np.ndarray
+    band_frac_opp: np.ndarray
     outer_fade: np.ndarray
+
+
+OPPOSITE_WAVE_HUE_SHIFT_DEG: float = 120.0
+
+
+def derive_opposite_wave_color(color: QColor) -> QColor:
+    """Dérive la couleur de la seconde onde par décalage de teinte HSV triadique (+120°)."""
+    base = QColor(color) if color.isValid() else QColor(COLOR_ACCENT_DEFAULT)
+    hue, sat, val = colorsys.rgb_to_hsv(base.redF(), base.greenF(), base.blueF())
+    opp_hue = (hue + OPPOSITE_WAVE_HUE_SHIFT_DEG / 360.0) % 1.0
+    opp_sat = max(0.0, min(1.0, sat))
+    opp_val = max(0.0, min(1.0, val))
+    r_f, g_f, b_f = colorsys.hsv_to_rgb(opp_hue, opp_sat, opp_val)
+    return QColor(
+        int(round(r_f * 255.0)),
+        int(round(g_f * 255.0)),
+        int(round(b_f * 255.0)),
+    )
 
 
 class CircularWaveWidget(QWidget):
@@ -35,6 +57,7 @@ class CircularWaveWidget(QWidget):
     VOL_ATTACK: float = 0.28
     VOL_DECAY: float = 0.12
     DB_FLOOR: float = -48.0
+    OPPOSITE_WAVE_ALPHA: float = 0.85
 
     def __init__(self, parent: QWidget | None = None, size_px: int = 38) -> None:
         super().__init__(parent)
@@ -141,6 +164,14 @@ class CircularWaveWidget(QWidget):
         band_idx1 = np.clip(band_idx0 + 1, 0, SPECTRUM_BAND_COUNT - 1)
         band_frac = (band_pos - band_idx0).astype(np.float32)
 
+        # Seconde onde en opposition de phase : même lecture spectrale décalée de 180° (π).
+        theta_opp = np.arctan2(-ny, -nx)
+        sym_norm_opp = np.abs(theta_opp) / math.pi
+        band_pos_opp = sym_norm_opp * (SPECTRUM_BAND_COUNT - 1)
+        band_idx0_opp = np.floor(band_pos_opp).astype(np.int32)
+        band_idx1_opp = np.clip(band_idx0_opp + 1, 0, SPECTRUM_BAND_COUNT - 1)
+        band_frac_opp = (band_pos_opp - band_idx0_opp).astype(np.float32)
+
         cos_h = np.stack([np.cos(k * theta) for k in self.HARMONICS], axis=0).astype(np.float32)
         outer_fade = np.clip((1.0 - r_grid) / 0.08, 0.0, 1.0).astype(np.float32)
 
@@ -152,6 +183,9 @@ class CircularWaveWidget(QWidget):
             band_idx0=band_idx0,
             band_idx1=band_idx1,
             band_frac=band_frac,
+            band_idx0_opp=band_idx0_opp,
+            band_idx1_opp=band_idx1_opp,
+            band_frac_opp=band_frac_opp,
             outer_fade=outer_fade,
         )
         return self._cache
@@ -227,6 +261,13 @@ class CircularWaveWidget(QWidget):
             core_sigma = 0.068 + 0.040 * spec_field
             halo_sigma = 0.22 + 0.10 * spec_field
             halo_gain = 0.56 + 0.40 * lvl
+
+            s0_opp = self._smoothed_spectrum[cache.band_idx0_opp]
+            s1_opp = self._smoothed_spectrum[cache.band_idx1_opp]
+            spec_field_opp = (s0_opp + (s1_opp - s0_opp) * cache.band_frac_opp) * 0.78
+            target_r_opp = base_r + 0.48 * spec_field_opp
+            core_sigma_opp = 0.068 + 0.040 * spec_field_opp
+            halo_sigma_opp = 0.22 + 0.10 * spec_field_opp
         elif self._etat == "transcription":
             breath = 0.5 + 0.5 * math.sin(self._pulse_phase * 2.0)
             standing_ripple = math.sin(self._pulse_phase * 2.4) * cache.cos_h[1]
@@ -286,4 +327,30 @@ class CircularWaveWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.drawImage(self.rect(), img)
+
+        if self._etat == "ecoute":
+            dist_opp = np.abs(cache.r_grid - target_r_opp)
+            ring_opp = np.exp(-((dist_opp / core_sigma_opp) ** 2))
+            halo_opp = halo_gain * np.exp(-((dist_opp / halo_sigma_opp) ** 2))
+            alpha_f_opp = (
+                np.clip(ring_opp + halo_opp, 0.0, 1.0)
+                * cache.outer_fade
+                * self.OPPOSITE_WAVE_ALPHA
+            )
+
+            color_opp = derive_opposite_wave_color(color)
+            core_mix_opp = np.clip(ring_opp * 0.36, 0.0, 1.0)
+            r_fo = color_opp.redF() * (1.0 - core_mix_opp) + 1.0 * core_mix_opp
+            g_fo = color_opp.greenF() * (1.0 - core_mix_opp) + 1.0 * core_mix_opp
+            b_fo = color_opp.blueF() * (1.0 - core_mix_opp) + 1.0 * core_mix_opp
+
+            buf_opp = np.empty((ph, pw, 4), dtype=np.uint8)
+            buf_opp[..., 0] = np.clip(b_fo * alpha_f_opp * 255.0, 0, 255).astype(np.uint8)
+            buf_opp[..., 1] = np.clip(g_fo * alpha_f_opp * 255.0, 0, 255).astype(np.uint8)
+            buf_opp[..., 2] = np.clip(r_fo * alpha_f_opp * 255.0, 0, 255).astype(np.uint8)
+            buf_opp[..., 3] = np.clip(alpha_f_opp * 255.0, 0, 255).astype(np.uint8)
+
+            img_opp = QImage(buf_opp.data, pw, ph, pw * 4, QImage.Format.Format_ARGB32_Premultiplied)
+            painter.drawImage(self.rect(), img_opp)
+
         painter.end()

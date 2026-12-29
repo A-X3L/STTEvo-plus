@@ -28,6 +28,83 @@ from ui.dock_geometry import (
 )
 
 
+class _BridgeCallbackProxy:
+    """Enveloppe appelable stable permettant de déconnecter un slot PyQt6."""
+
+    def __init__(self, callback) -> None:
+        self.callback = callback
+
+    def __call__(self, *args, **kwargs):
+        return self.callback(*args, **kwargs)
+
+
+class _BridgeSignalSpy:
+    """Relais isolant les connexions d'un test sur un pyqtBoundSignal réel."""
+
+    def __init__(self, original) -> None:
+        self._original = original
+        self._wrappers: list[_BridgeCallbackProxy] = []
+
+    def connect(self, callback) -> None:
+        wrapper = _BridgeCallbackProxy(callback)
+        self._original.connect(wrapper)
+        self._wrappers.append(wrapper)
+
+    def disconnect(self, callback=None) -> None:
+        if callback is None:
+            self.close()
+            return
+        for wrapper in list(self._wrappers):
+            if wrapper.callback == callback:
+                self._original.disconnect(wrapper)
+                self._wrappers.remove(wrapper)
+                return
+        self._original.disconnect(callback)
+
+    def emit(self, *args, **kwargs):
+        return self._original.emit(*args, **kwargs)
+
+    def close(self) -> None:
+        for wrapper in self._wrappers:
+            try:
+                self._original.disconnect(wrapper)
+            except TypeError:
+                pass
+        self._wrappers.clear()
+
+
+def _snapshot_bridge_signals(signal_names) -> list:
+    """Capture les signaux hud_bridge avant un test (repli _DummySignal ou PyQt6 réel)."""
+    bridge = config.hud_bridge
+    saved = []
+    for name in signal_names:
+        signal = getattr(bridge, name)
+        callbacks = getattr(signal, "_callbacks", None)
+        if isinstance(callbacks, list):
+            saved.append((name, None, signal, list(callbacks), False, None))
+        else:
+            had_attr = name in vars(bridge)
+            previous_attr = vars(bridge).get(name)
+            spy = _BridgeSignalSpy(signal)
+            setattr(bridge, name, spy)
+            saved.append((name, spy, signal, None, had_attr, previous_attr))
+    return saved
+
+
+def _restore_bridge_signals(saved) -> None:
+    """Restaure les signaux hud_bridge après un test, sans accès à _callbacks sur PyQt6."""
+    bridge = config.hud_bridge
+    for name, spy, signal, callbacks, had_attr, previous_attr in saved:
+        if spy is None:
+            signal._callbacks = callbacks
+        else:
+            spy.close()
+            if had_attr:
+                setattr(bridge, name, previous_attr)
+            elif name in vars(bridge):
+                delattr(bridge, name)
+
+
 class ConfigAndMigrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -113,6 +190,26 @@ class ConfigAndMigrationTests(unittest.TestCase):
         self.assertEqual(on_disk["SPEECH_ENGINE"], "groq")
         for key in config.LEGACY_AZURE_KEYS:
             self.assertNotIn(key, on_disk)
+
+    def test_groq_model_ids_migrate_on_load(self) -> None:
+        cases = (
+            ("qwen-3.8-27b", "qwen/qwen3.8-27b"),
+            ("gpt-oss-120b", "openai/gpt-oss-120b"),
+            ("gpt-oss-20b", "openai/gpt-oss-20b"),
+            ("llama-3.3-70b-versatile", "qwen/qwen3.8-27b"),
+        )
+        for legacy, expected in cases:
+            with self.subTest(legacy=legacy):
+                self._cfg_file.write_text(
+                    json.dumps({"GROQ_LLM_MODEL": legacy, "GROQ_STT_MODEL": ""}),
+                    encoding="utf-8",
+                )
+                loaded = config.load_config(self._cfg_file)
+                self.assertEqual(loaded["GROQ_LLM_MODEL"], expected)
+                self.assertEqual(loaded["GROQ_STT_MODEL"], config.DEFAULT_GROQ_STT_MODEL)
+                on_disk = json.loads(self._cfg_file.read_text(encoding="utf-8"))
+                self.assertEqual(on_disk["GROQ_LLM_MODEL"], expected)
+                self.assertEqual(on_disk["GROQ_STT_MODEL"], config.DEFAULT_GROQ_STT_MODEL)
 
     def test_bottom_edge_migrates_to_top(self) -> None:
         self._cfg_file.write_text(
@@ -729,7 +826,7 @@ class EnginesPipelineTests(unittest.TestCase):
                 "SPEECH_ENGINE": "groq",
                 "GROQ_API_KEY": "gsk_test_12345",
                 "GROQ_STT_MODEL": "whisper-large-v3-turbo",
-                "GROQ_LLM_MODEL": "qwen-3.8-27b",
+                "GROQ_LLM_MODEL": "qwen/qwen3.8-27b",
             },
             save=False,
             notify=False,
@@ -1431,17 +1528,18 @@ class RulesAndInputsTests(unittest.TestCase):
 
         tmpdir = tempfile.TemporaryDirectory()
         orig_cfg_path = config.CONFIG_PATH
-        bridge_signals = (
-            config.hud_bridge.config_updated,
-            config.hud_bridge.state_changed,
-            config.hud_bridge.muted_changed,
-            config.hud_bridge.mic_gain_changed,
-            config.hud_bridge.mic_volume_changed,
-            config.hud_bridge.target_lang_changed,
-            config.hud_bridge.flag_loaded,
-            config.hud_bridge.command_mode_changed,
+        saved_bridge_signals = _snapshot_bridge_signals(
+            (
+                "config_updated",
+                "state_changed",
+                "muted_changed",
+                "mic_gain_changed",
+                "mic_volume_changed",
+                "target_lang_changed",
+                "flag_loaded",
+                "command_mode_changed",
+            )
         )
-        saved_callbacks = [list(sig._callbacks) for sig in bridge_signals]
 
         try:
             config.CONFIG_PATH = Path(tmpdir.name) / "config.json"
@@ -1497,8 +1595,7 @@ class RulesAndInputsTests(unittest.TestCase):
                         api.get_command_mode_manager().stop()
                         hud_win.stop()
         finally:
-            for sig, cbs in zip(bridge_signals, saved_callbacks):
-                sig._callbacks = cbs
+            _restore_bridge_signals(saved_bridge_signals)
             for mod_name in ("core.sounds", "ui.activity_state", "ui.circular_wave_widget", "ui.acrylic", "ui.hud"):
                 sys.modules.pop(mod_name, None)
             config.CONFIG_PATH = orig_cfg_path
@@ -1749,15 +1846,16 @@ class Lot5FinishingTests(unittest.TestCase):
             self.assertNotIn("COMMAND_RAINBOW_DISABLED", content, f"Forbidden disable key in {rel}")
 
         fake_mods, _FakeColor, _FakePainter, _FakeRect, _FakeSoundEffect = self._build_qt_stubs()
-        bridge_signals = (
-            config.hud_bridge.state_changed,
-            config.hud_bridge.volume_changed,
-            config.hud_bridge.spectrum_changed,
-            config.hud_bridge.muted_changed,
-            config.hud_bridge.config_updated,
-            config.hud_bridge.command_mode_changed,
+        saved_bridge_signals = _snapshot_bridge_signals(
+            (
+                "state_changed",
+                "volume_changed",
+                "spectrum_changed",
+                "muted_changed",
+                "config_updated",
+                "command_mode_changed",
+            )
         )
-        saved_callbacks = [list(sig._callbacks) for sig in bridge_signals]
         orig_cfg = dict(config.get_all_config())
 
         try:
@@ -1816,8 +1914,7 @@ class Lot5FinishingTests(unittest.TestCase):
                     self.assertEqual(state.command_pulse_factor, 1.0)
                     self.assertFalse(state._command_halo_timer.running)
         finally:
-            for sig, cbs in zip(bridge_signals, saved_callbacks):
-                sig._callbacks = cbs
+            _restore_bridge_signals(saved_bridge_signals)
             sys.modules.pop("ui.activity_state", None)
             config.update_config(orig_cfg, save=False, notify=False)
 
@@ -1876,12 +1973,13 @@ class Lot5FinishingTests(unittest.TestCase):
 
         orig_cfg = dict(config.get_all_config())
         fake_mods, _FakeColor, _FakePainter, _FakeRect, _FakeSoundEffect = self._build_qt_stubs()
-        bridge_signals = (
-            config.hud_bridge.state_changed,
-            config.hud_bridge.command_mode_changed,
-            config.hud_bridge.config_updated,
+        saved_bridge_signals = _snapshot_bridge_signals(
+            (
+                "state_changed",
+                "command_mode_changed",
+                "config_updated",
+            )
         )
-        saved_callbacks = [list(sig._callbacks) for sig in bridge_signals]
 
         try:
             with tempfile.TemporaryDirectory() as td:
@@ -1928,10 +2026,58 @@ class Lot5FinishingTests(unittest.TestCase):
                     self.assertFalse(mgr.play_event("command_enter"))
         finally:
             _FakeSoundEffect.force_playing = False
-            for sig, cbs in zip(bridge_signals, saved_callbacks):
-                sig._callbacks = cbs
+            _restore_bridge_signals(saved_bridge_signals)
             sys.modules.pop("core.sounds", None)
             config.update_config(orig_cfg, save=False, notify=False)
+
+
+class AudioDuckingTests(unittest.TestCase):
+    def test_ducked_volume_scalar_uses_attenuation_percentage(self) -> None:
+        self.assertAlmostEqual(audio.compute_ducked_volume_scalar(0.64, 0.8), 0.128, places=9)
+        self.assertAlmostEqual(audio.compute_ducked_volume_scalar(0.8, 0.5), 0.4, places=9)
+        self.assertEqual(audio.compute_ducked_volume_scalar(0.5, 1.0), 0.0)
+        self.assertAlmostEqual(audio.compute_ducked_volume_scalar(0.5, 0.0), 0.5, places=9)
+
+    def test_audio_ducker_applies_and_restores_scalar_and_mute(self) -> None:
+        class _FakeVolume:
+            def __init__(self, scalar: float, mute: int) -> None:
+                self.scalar = float(scalar)
+                self.mute = int(mute)
+                self.calls: list[tuple[str, float | int]] = []
+
+            def GetMasterVolumeLevelScalar(self) -> float:
+                return self.scalar
+
+            def GetMute(self) -> int:
+                return self.mute
+
+            def SetMasterVolumeLevelScalar(self, value: float, _context) -> None:
+                self.calls.append(("scalar", value))
+                self.scalar = float(value)
+
+            def SetMute(self, value: int, _context) -> None:
+                self.calls.append(("mute", value))
+                self.mute = int(value)
+
+        fake = _FakeVolume(0.64, 1)
+        with mock.patch.object(audio.sys, "platform", "win32"), mock.patch.object(
+            audio,
+            "_run_with_endpoint_volume",
+            side_effect=lambda _flow, action: action(fake),
+        ):
+            ducker = audio.AudioDucker(0.8)
+            ducker.apply()
+            self.assertAlmostEqual(fake.scalar, 0.128, places=9)
+            ducker.apply()
+            self.assertAlmostEqual(fake.scalar, 0.128, places=9)
+            ducker.restore()
+
+        self.assertAlmostEqual(fake.scalar, 0.64, places=9)
+        self.assertEqual(fake.mute, 1)
+        scalar_calls = [value for kind, value in fake.calls if kind == "scalar"]
+        self.assertEqual(len(scalar_calls), 2)
+        self.assertAlmostEqual(float(scalar_calls[0]), 0.128, places=9)
+        self.assertAlmostEqual(float(scalar_calls[1]), 0.64, places=9)
 
 
 if __name__ == "__main__":

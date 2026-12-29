@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import io
 
-from config import get_config, get_msg
+from config import (
+    DEFAULT_GROQ_LLM_MODEL,
+    DEFAULT_GROQ_STT_MODEL,
+    get_config,
+    get_msg,
+    normalize_groq_llm_model,
+    normalize_groq_stt_model,
+)
 from core.security import redact_secrets_in_text
 from core.text_processing import build_translation_system_prompt
 
@@ -25,9 +32,9 @@ def transcribe_audio_groq(
     if not key:
         raise ValueError(get_msg("err_no_groq_key"))
 
-    model = str(stt_model or get_config("GROQ_STT_MODEL", "whisper-large-v3-turbo")).strip()
-    if not model:
-        model = "whisper-large-v3-turbo"
+    model = normalize_groq_stt_model(
+        stt_model or get_config("GROQ_STT_MODEL", DEFAULT_GROQ_STT_MODEL)
+    )
 
     client = Groq(api_key=key)
     audio_file = io.BytesIO(wav_bytes)
@@ -61,9 +68,9 @@ def translate_text_groq(
     if not key:
         raise ValueError(get_msg("err_no_groq_key"))
 
-    model = str(llm_model or get_config("GROQ_LLM_MODEL", "qwen-3.8-27b")).strip()
-    if not model:
-        model = "qwen-3.8-27b"
+    model = normalize_groq_llm_model(
+        llm_model or get_config("GROQ_LLM_MODEL", DEFAULT_GROQ_LLM_MODEL)
+    )
 
     system_prompt = build_translation_system_prompt(target_lang=target_lang, input_is_audio=False)
     client = Groq(api_key=key)
@@ -94,11 +101,11 @@ def run_groq_pipeline(wav_bytes: bytes, target_lang: str) -> tuple[str, str]:
 
 def test_groq_connection(
     api_key: str,
-    model: str = "qwen-3.8-27b",
+    model: str = DEFAULT_GROQ_LLM_MODEL,
 ) -> tuple[bool, str]:
     """Teste la validité de la clé API Groq sans jamais exposer le secret."""
     key = str(api_key or "").strip()
-    mdl = str(model or "qwen-3.8-27b").strip() or "qwen-3.8-27b"
+    mdl = normalize_groq_llm_model(model)
     if not key:
         return False, get_msg("err_no_groq_key")
     if Groq is None:

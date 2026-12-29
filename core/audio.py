@@ -259,6 +259,13 @@ def set_windows_mic_volume(percent: int) -> bool:
         return False
 
 
+def compute_ducked_volume_scalar(original_scalar: float, duck_level: float) -> float:
+    """Calcule le volume cible du ducking (DUCKING_LEVEL = part atténuée, 0.8 -> 20 % restant)."""
+    original = max(0.0, min(1.0, float(original_scalar)))
+    attenuation = max(0.0, min(1.0, float(duck_level)))
+    return max(0.0, min(1.0, original * (1.0 - attenuation)))
+
+
 class AudioDucker:
     """Atténue le volume principal Windows pendant la dictée et le restaure de façon garantie."""
 
@@ -278,30 +285,31 @@ class AudioDucker:
         self.restore()
 
     def apply(self) -> None:
-        if sys.platform != "win32" or self._duck_level >= 0.99:
+        if sys.platform != "win32" or self._duck_level <= 0.0:
             return
         if self._original_scalar is not None:
             return
+        captured: dict[str, float | int] = {}
         try:
-            captured: dict[str, float | int] = {}
-
             def _duck(volume: object) -> None:
                 original_scalar = float(volume.GetMasterVolumeLevelScalar())  # type: ignore[attr-defined]
                 original_mute = int(volume.GetMute())  # type: ignore[attr-defined]
                 captured["scalar"] = original_scalar
                 captured["mute"] = original_mute
-                target_scalar = max(0.0, min(1.0, original_scalar * self._duck_level))
+                target_scalar = compute_ducked_volume_scalar(original_scalar, self._duck_level)
                 if target_scalar < original_scalar:
                     volume.SetMasterVolumeLevelScalar(target_scalar, None)  # type: ignore[attr-defined]
 
             _run_with_endpoint_volume("render", _duck)
-            if "scalar" in captured:
-                self._original_scalar = float(captured["scalar"])
-                self._original_mute = int(captured["mute"])
         except Exception as exc:
             log_msg(f"Audio ducking indisponible: {exc}", level="WARN")
-            self._original_scalar = None
-            self._original_mute = None
+        finally:
+            if "scalar" in captured:
+                self._original_scalar = float(captured["scalar"])
+                self._original_mute = int(captured["mute"]) if "mute" in captured else None
+            else:
+                self._original_scalar = None
+                self._original_mute = None
 
     def restore(self) -> None:
         original_scalar = self._original_scalar

@@ -7,7 +7,7 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.security import (
     API_KEY_FIELDS,
@@ -18,34 +18,40 @@ from core.security import (
     redact_secrets_in_text,
 )
 
-try:
+if TYPE_CHECKING:
     from PyQt6.QtCore import QObject, pyqtSignal
-except ImportError:  # Permet les tests unitaires hors environnement GUI PyQt6
-    class _DummySignal:
-        def __init__(self) -> None:
-            self._callbacks: list[Any] = []
-
-        def connect(self, cb: Any) -> None:
-            self._callbacks.append(cb)
-
-        def emit(self, *args: Any) -> None:
-            for cb in list(self._callbacks):
-                cb(*args)
-
-    class QObject:  # type: ignore[no-redef]
-        def __init__(self, parent: Any = None) -> None:
-            pass
-
-    def pyqtSignal(*_types: Any) -> _DummySignal:  # type: ignore[no-redef]
-        return _DummySignal()
-
-
-if getattr(sys, "frozen", False):
-    BASE_DIR: Path = Path(sys.executable).resolve().parent
-    BUNDLE_DIR: Path = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 else:
-    BASE_DIR = Path(__file__).resolve().parent
-    BUNDLE_DIR = BASE_DIR
+    try:
+        from PyQt6.QtCore import QObject, pyqtSignal
+    except ImportError:  # Permet les tests unitaires hors environnement GUI PyQt6
+        class _DummySignal:
+            def __init__(self) -> None:
+                self._callbacks: list[Any] = []
+
+            def connect(self, cb: Any) -> None:
+                self._callbacks.append(cb)
+
+            def emit(self, *args: Any) -> None:
+                for cb in list(self._callbacks):
+                    cb(*args)
+
+        class QObject:
+            def __init__(self, parent: Any = None) -> None:
+                pass
+
+        def pyqtSignal(*_types: Any) -> _DummySignal:
+            return _DummySignal()
+
+
+def _resolve_runtime_dirs() -> tuple[Path, Path]:
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+        return base, Path(getattr(sys, "_MEIPASS", base))
+    base = Path(__file__).resolve().parent
+    return base, base
+
+
+BASE_DIR, BUNDLE_DIR = _resolve_runtime_dirs()
 
 CONFIG_PATH: Path = BASE_DIR / "config.json"
 ASSETS_DIR: Path = BUNDLE_DIR / "assets"
@@ -63,6 +69,43 @@ SOUND_EVENT_KEYS: dict[str, tuple[str, str]] = {
 
 VALID_SPEECH_ENGINES: tuple[str, ...] = ("gemini", "groq", "byok")
 VALID_DOCK_EDGES: tuple[str, ...] = ("top", "left", "right")
+
+# MODEL ID officiels du plan gratuit Groq (console.groq.com/docs/rate-limits).
+DEFAULT_GROQ_STT_MODEL = "whisper-large-v3-turbo"
+DEFAULT_GROQ_LLM_MODEL = "qwen/qwen3.8-27b"
+GROQ_STT_MODELS: tuple[str, ...] = (
+    "whisper-large-v3-turbo",
+    "whisper-large-v3",
+)
+GROQ_LLM_MODELS: tuple[str, ...] = (
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+)
+# Anciens noms (sans préfixe ou modèle retiré du plan gratuit) -> MODEL ID canonique.
+GROQ_LLM_MODEL_MIGRATIONS: dict[str, str] = {
+    "qwen-3.8-27b": "qwen/qwen3.8-27b",
+    "qwen/qwen3.8-27b": "qwen/qwen3.8-27b",
+    "gpt-oss-120b": "openai/gpt-oss-120b",
+    "openai/gpt-oss-120b": "openai/gpt-oss-120b",
+    "gpt-oss-20b": "openai/gpt-oss-20b",
+    "openai/gpt-oss-20b": "openai/gpt-oss-20b",
+    "llama-3.3-70b-versatile": "qwen/qwen3.8-27b",
+}
+
+
+def normalize_groq_stt_model(value: Any) -> str:
+    """Retourne un MODEL ID STT Groq valide (valeur vide -> défaut)."""
+    model = str(value or "").strip()
+    return model or DEFAULT_GROQ_STT_MODEL
+
+
+def normalize_groq_llm_model(value: Any) -> str:
+    """Migre les anciens noms Groq vers leur MODEL ID officiel complet."""
+    model = str(value or "").strip()
+    if not model:
+        return DEFAULT_GROQ_LLM_MODEL
+    return GROQ_LLM_MODEL_MIGRATIONS.get(model.lower(), model)
 VALID_LLM_STYLES: tuple[str, ...] = ("formal", "standard", "casual", "custom")
 VALID_MODERATION_MODES: tuple[str, ...] = ("mask", "replace", "block")
 VALID_PUNCTUATION_MODES: tuple[str, ...] = ("prompt_only", "prompt_and_strip", "off")
@@ -80,8 +123,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "GEMINI_API_KEY": "",
     "GEMINI_MODEL": "gemini-flash-lite-latest",
     "GROQ_API_KEY": "",
-    "GROQ_STT_MODEL": "whisper-large-v3-turbo",
-    "GROQ_LLM_MODEL": "qwen-3.8-27b",
+    "GROQ_STT_MODEL": DEFAULT_GROQ_STT_MODEL,
+    "GROQ_LLM_MODEL": DEFAULT_GROQ_LLM_MODEL,
     "BYOK_ENDPOINT": "",
     "BYOK_KEY": "",
     "BYOK_MODEL": "",
@@ -730,7 +773,19 @@ def _prepare_data_for_disk(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _normalize_loaded_values(merged: dict[str, Any]) -> None:
+def _normalize_loaded_values(merged: dict[str, Any]) -> bool:
+    needs_resave = False
+
+    groq_stt = normalize_groq_stt_model(merged.get("GROQ_STT_MODEL"))
+    if merged.get("GROQ_STT_MODEL") != groq_stt:
+        merged["GROQ_STT_MODEL"] = groq_stt
+        needs_resave = True
+
+    groq_llm = normalize_groq_llm_model(merged.get("GROQ_LLM_MODEL"))
+    if merged.get("GROQ_LLM_MODEL") != groq_llm:
+        merged["GROQ_LLM_MODEL"] = groq_llm
+        needs_resave = True
+
     engine = str(merged.get("SPEECH_ENGINE", "gemini")).lower()
     if engine not in VALID_SPEECH_ENGINES:
         merged["SPEECH_ENGINE"] = "gemini"
@@ -768,6 +823,8 @@ def _normalize_loaded_values(merged: dict[str, Any]) -> None:
     except (TypeError, ValueError):
         snd_vol = 70
     merged["SOUNDS_VOLUME"] = max(0, min(100, snd_vol))
+
+    return needs_resave
 
 
 def load_config(config_path: Path | None = None) -> dict[str, Any]:
@@ -814,7 +871,8 @@ def load_config(config_path: Path | None = None) -> dict[str, Any]:
         else:
             needs_resave = True
 
-        _normalize_loaded_values(merged)
+        if _normalize_loaded_values(merged):
+            needs_resave = True
         _config_data.clear()
         _config_data.update(merged)
         if needs_resave:

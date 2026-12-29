@@ -23,7 +23,7 @@ Avant toute intervention, lire dans cet ordre :
 ### 0.bis.1 — Application 100 % locale Python / PyQt6
 
 Le projet est un **utilitaire de bureau Windows 11 natif** (exécutable `.exe` via PyInstaller).
-L'interface graphique repose **exclusivement sur PyQt6** et sur le package `speech_to_translate/`.
+L'interface graphique repose **exclusivement sur PyQt6** et sur le code Python à la racine du dépôt (`main.py`, `config.py`, `core/`, `ui/`).
 
 **INTERDICTIONS** :
 - ❌ Ne jamais créer, modifier, maintenir ou proposer une **interface web** ou un **frontend JS/TS**.
@@ -31,7 +31,7 @@ L'interface graphique repose **exclusivement sur PyQt6** et sur le package `spee
 - ❌ Ne jamais suggérer de migration vers **Electron, Tauri, WinUI, WPF, Avalonia, PySide6** ou tout autre framework GUI.
 - ❌ N'ajouter aucune dépendance Python externe lorsque la bibliothèque standard ou les paquets existants suffisent.
 
-Toute intervention de code se fait **exclusivement à l'intérieur de `speech_to_translate/`**.
+Toute intervention de code se fait **exclusivement dans les fichiers Python réels du dépôt** (`main.py`, `config.py`, `core/`, `ui/`, et `tools/`, `tests/`, `docs/` lorsque la demande le précise). Le dossier `src/` (artefacts web historiques) est interdit.
 
 ### 0.bis.2 — Moteurs IA autorisés et interdits
 
@@ -87,10 +87,10 @@ Détail complet dans `docs/config-schema.md`.
 
 ## 3 — ARBORESCENCE OFFICIELLE
 
-Toutes les interventions de code se situent **exclusivement** dans `speech_to_translate/` :
+Le dépôt est à plat à la racine (il n'existe pas de dossier `speech_to_translate/` ; seul le fichier de log `speech_to_translate.log` porte encore ce nom). Toutes les interventions de code se situent **exclusivement** dans les fichiers Python réels du dépôt :
 
 ```text
-speech_to_translate/
+STTEvo-plus/                         # Racine du dépôt (à plat)
 ├── main.py                          # Point d'entrée, mutex instance unique, garde-fou headless
 ├── config.py                        # Config thread-safe, i18n FR/EN, hud_bridge, DPAPI
 ├── config.json                      # Paramètres persistants (clés chiffrées dpapi:)
@@ -98,6 +98,18 @@ speech_to_translate/
 ├── dictionary_personal.json         # Dictionnaire personnel (corrections STT)
 ├── filters.json                     # Modération locale (mots + regex par catégorie)
 ├── run_speech_to_translate.bat      # Lanceur Windows (venv + pythonw)
+├── AGENTS.md                        # Règles et cadrage des agents
+├── assets/
+│   ├── icons/
+│   │   ├── arrow_down.svg           # Flèche listes déroulantes / bouton bas SpinBox
+│   │   └── arrow_up.svg             # Flèche bouton haut SpinBox
+│   └── sounds/
+│       ├── command_enter.wav        # Sons par défaut des événements
+│       ├── command_exit.wav
+│       ├── dictation_start.wav
+│       └── dictation_stop.wav
+├── cache/
+│   └── flags/                       # Cache local des drapeaux (généré à l'exécution)
 ├── core/
 │   ├── __init__.py
 │   ├── api.py                       # Pipeline de traduction thread-safe (TranslationPipeline)
@@ -109,6 +121,7 @@ speech_to_translate/
 │   ├── injector.py                  # Détection focus éditable + injection texte
 │   ├── inputs.py                    # Raccourcis globaux pynput + manette Xbox XInput
 │   ├── security.py                  # Chiffrement DPAPI (ctypes crypt32.dll)
+│   ├── sounds.py                    # Retours sonores des événements
 │   └── text_processing.py           # Pipeline déterministe (styles, ponctuation, dict, filtres)
 ├── ui/
 │   ├── __init__.py
@@ -121,12 +134,17 @@ speech_to_translate/
 │   ├── language_dialog.py           # Sélecteur de langue + styles LLM
 │   └── settings.py                  # Atelier de Configuration (7 onglets)
 ├── tools/
-│   └── diag_dwm.py                  # Outil diagnostic DWM autonome (lecture seule)
+│   ├── diag_dwm.py                  # Outil diagnostic DWM autonome (lecture seule)
 │   └── test_acrylic_stability.py    # Outil de test d'exécution réel sur Windows 11
-└── tests/
-    └── test_core_logic.py           # Tests unitaires
-    
+├── tests/
+│   └── test_core_logic.py           # Tests unitaires
+└── docs/
+    ├── config-schema.md             # Schéma des clés config.json
+    ├── description-fork-sttevo+.md  # Description fonctionnelle du fork
+    └── architecture-tandem.md       # Contexte écosystème (Phase 2-3)
 ```
+
+> Note : le dossier `src/` présent à la racine contient des artefacts web historiques (`App.tsx`, `index.css`, `main.tsx`) interdits par §0.bis.1 ; il ne doit jamais être utilisé ni étendu.
 ---
     
 ## 4 — SPÉCIFICATIONS TECHNIQUES
@@ -239,7 +257,7 @@ Pour chaque livraison :
 
 Présenter brièvement l'approche et les fichiers modifiés.
 
-Confirmer explicitement que python -m py_compile speech_to_translate/main.py speech_to_translate/config.py speech_to_translate/core/*.py speech_to_translate/ui/*.py passe sans erreur.
+Confirmer explicitement que `python -m py_compile main.py config.py core/*.py ui/*.py` (ou l'équivalent PowerShell avec chemins de fichiers explicites) passe sans erreur.
 
 Fournir une procédure de test et un retour arrière si le rendu DWM est touché.
 

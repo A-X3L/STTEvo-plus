@@ -32,12 +32,19 @@ from PyQt6.QtWidgets import (
 )
 
 from config import (
+    ASSETS_DIR,
+    DEFAULT_GROQ_LLM_MODEL,
+    DEFAULT_GROQ_STT_MODEL,
+    GROQ_LLM_MODELS,
+    GROQ_STT_MODELS,
     SOUND_EVENT_KEYS,
     get_all_config,
     get_all_target_languages,
     get_config,
     get_msg,
     hud_bridge,
+    normalize_groq_llm_model,
+    normalize_groq_stt_model,
     reset_config,
     set_config,
     update_config,
@@ -168,6 +175,8 @@ class SettingsWindow(QDialog):
         highlight = tokens["highlight"]
         pressed = tokens["pressed"]
         contrast_fg = tokens["contrast_fg"]
+        arrow_down_url = (ASSETS_DIR / "icons" / "arrow_down.svg").resolve().as_posix()
+        arrow_up_url = (ASSETS_DIR / "icons" / "arrow_up.svg").resolve().as_posix()
         qss = f"""
             QDialog {{
                 background-color: #1f1f1f;
@@ -213,7 +222,7 @@ class SettingsWindow(QDialog):
                 color: #cbd5e1;
                 font-size: 13px;
             }}
-            QLineEdit, QComboBox {{
+            QLineEdit {{
                 background-color: #0f172a;
                 color: #f8fafc;
                 border: 1px solid #334155;
@@ -221,25 +230,76 @@ class SettingsWindow(QDialog):
                 padding: 6px 10px;
                 min-height: 24px;
             }}
+            QComboBox {{
+                background-color: #0f172a;
+                color: #f8fafc;
+                border: 1px solid #334155;
+                border-radius: 6px;
+                padding: 6px 30px 6px 10px;
+                min-height: 24px;
+            }}
+            QComboBox::drop-down {{
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 26px;
+                background-color: #1e293b;
+                border: none;
+                border-left: 1px solid #334155;
+                border-top-right-radius: 6px;
+                border-bottom-right-radius: 6px;
+            }}
+            QComboBox::drop-down:hover {{
+                background-color: #2b3a4f;
+            }}
+            QComboBox::down-arrow {{
+                image: url({arrow_down_url});
+                width: 12px;
+                height: 12px;
+            }}
             QSpinBox {{
                 background-color: #0f172a;
                 color: #f8fafc;
                 border: 1px solid #334155;
-                border-radius: 2px;
-                padding: 5px 24px 5px 10px;
+                border-radius: 6px;
+                padding: 5px 28px 5px 10px;
                 min-height: 24px;
             }}
-            QSpinBox::up-button, QSpinBox::down-button {{
-                width: 20px;
+            QSpinBox::up-button {{
+                subcontrol-origin: border;
+                subcontrol-position: top right;
+                width: 22px;
+                margin: 1px 1px 0px 0px;
                 background-color: #1e293b;
+                border: none;
                 border-left: 1px solid #334155;
-                border-radius: 0px;
+                border-bottom: 1px solid #334155;
+                border-top-right-radius: 5px;
+            }}
+            QSpinBox::down-button {{
+                subcontrol-origin: border;
+                subcontrol-position: bottom right;
+                width: 22px;
+                margin: 0px 1px 1px 0px;
+                background-color: #1e293b;
+                border: none;
+                border-left: 1px solid #334155;
+                border-bottom-right-radius: 5px;
             }}
             QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
                 background-color: #2b3a4f;
             }}
             QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {{
                 background-color: {accent};
+            }}
+            QSpinBox::up-arrow {{
+                image: url({arrow_up_url});
+                width: 10px;
+                height: 10px;
+            }}
+            QSpinBox::down-arrow {{
+                image: url({arrow_down_url});
+                width: 10px;
+                height: 10px;
             }}
             QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
                 border-color: {accent};
@@ -514,14 +574,14 @@ class SettingsWindow(QDialog):
         self._lbl_groq_stt_model = QLabel(get_msg("lbl_groq_stt_model"))
         self._cmb_groq_stt_model = QComboBox()
         self._cmb_groq_stt_model.setEditable(True)
-        for stt_id in ("whisper-large-v3-turbo", "whisper-large-v3"):
+        for stt_id in GROQ_STT_MODELS:
             self._cmb_groq_stt_model.addItem(stt_id, stt_id)
         groq_form.addRow(self._lbl_groq_stt_model, self._cmb_groq_stt_model)
 
         self._lbl_groq_llm_model = QLabel(get_msg("lbl_groq_llm_model"))
         self._cmb_groq_llm_model = QComboBox()
         self._cmb_groq_llm_model.setEditable(True)
-        for llm_id in ("qwen-3.8-27b", "gpt-oss-120b", "llama-3.3-70b-versatile"):
+        for llm_id in GROQ_LLM_MODELS:
             self._cmb_groq_llm_model.addItem(llm_id, llm_id)
         groq_form.addRow(self._lbl_groq_llm_model, self._cmb_groq_llm_model)
 
@@ -1059,7 +1119,7 @@ class SettingsWindow(QDialog):
 
     def _on_test_groq_clicked(self) -> None:
         key = self._edt_groq_key.text().strip()
-        mdl = self._cmb_groq_llm_model.currentText().strip() or "qwen-3.8-27b"
+        mdl = normalize_groq_llm_model(self._cmb_groq_llm_model.currentText().strip())
         self._btn_test_groq.setEnabled(False)
         self._lbl_groq_status.setStyleSheet("color: #cbd5e1;")
         self._lbl_groq_status.setText(get_msg("testing_connection"))
@@ -1259,8 +1319,12 @@ class SettingsWindow(QDialog):
         self._lbl_gemini_status.setText("")
 
         self._edt_groq_key.setText(str(cfg.get("GROQ_API_KEY", "")))
-        self._cmb_groq_stt_model.setCurrentText(str(cfg.get("GROQ_STT_MODEL", "whisper-large-v3-turbo")))
-        self._cmb_groq_llm_model.setCurrentText(str(cfg.get("GROQ_LLM_MODEL", "qwen-3.8-27b")))
+        self._cmb_groq_stt_model.setCurrentText(
+            normalize_groq_stt_model(cfg.get("GROQ_STT_MODEL", DEFAULT_GROQ_STT_MODEL))
+        )
+        self._cmb_groq_llm_model.setCurrentText(
+            normalize_groq_llm_model(cfg.get("GROQ_LLM_MODEL", DEFAULT_GROQ_LLM_MODEL))
+        )
         self._lbl_groq_status.setText("")
 
         self._edt_byok_endpoint.setText(str(cfg.get("BYOK_ENDPOINT", "")))
@@ -1423,8 +1487,8 @@ class SettingsWindow(QDialog):
             "GEMINI_API_KEY": self._edt_gemini_key.text().strip(),
             "GEMINI_MODEL": self._cmb_gemini_model.currentText().strip() or "gemini-flash-lite-latest",
             "GROQ_API_KEY": self._edt_groq_key.text().strip(),
-            "GROQ_STT_MODEL": self._cmb_groq_stt_model.currentText().strip() or "whisper-large-v3-turbo",
-            "GROQ_LLM_MODEL": self._cmb_groq_llm_model.currentText().strip() or "qwen-3.8-27b",
+            "GROQ_STT_MODEL": normalize_groq_stt_model(self._cmb_groq_stt_model.currentText()),
+            "GROQ_LLM_MODEL": normalize_groq_llm_model(self._cmb_groq_llm_model.currentText()),
             "BYOK_ENDPOINT": self._edt_byok_endpoint.text().strip(),
             "BYOK_KEY": self._edt_byok_key.text().strip(),
             "BYOK_MODEL": self._edt_byok_model.text().strip(),

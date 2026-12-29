@@ -28,8 +28,10 @@
 
 ### Groq
 - `GROQ_API_KEY` : string, `""`
-- `GROQ_STT_MODEL` : `"whisper-large-v3-turbo"`
-- `GROQ_LLM_MODEL` : `"qwen-3.8-27b"` (ou `"gpt-oss-120b"`)
+- `GROQ_STT_MODEL` : `"whisper-large-v3-turbo"` | `"whisper-large-v3"` (défaut : `"whisper-large-v3-turbo"`)
+- `GROQ_LLM_MODEL` : `"qwen/qwen3.8-27b"` | `"openai/gpt-oss-120b"` | `"openai/gpt-oss-20b"` (défaut : `"qwen/qwen3.8-27b"`)
+  - MODEL ID officiels du plan gratuit Groq (préfixe complet obligatoire).
+  - Migration rétrocompatible au chargement : `qwen-3.8-27b` → `qwen/qwen3.8-27b`, `gpt-oss-120b` → `openai/gpt-oss-120b`, `gpt-oss-20b` → `openai/gpt-oss-20b`, et le modèle obsolète `llama-3.3-70b-versatile` → `qwen/qwen3.8-27b`.
 
 ### BYOK
 - `BYOK_ENDPOINT` : string, `""`
