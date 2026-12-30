@@ -1019,6 +1019,36 @@ class RulesAndInputsTests(unittest.TestCase):
         idx_app = settings_code.index("_build_appearance_tab()")
         self.assertLess(idx_dict, idx_app)
 
+    def test_settings_ui_fixes_for_indicators_cursor_and_initial_size(self) -> None:
+        settings_code = (PROJECT_ROOT / "ui" / "settings.py").read_text(encoding="utf-8")
+        self.assertIn("def _apply_initial_size", settings_code)
+        self.assertIn("max(920, self.minimumSizeHint().width())", settings_code)
+        self.assertIn("def nativeEvent", settings_code)
+        self.assertIn("WM_SETCURSOR", settings_code)
+        self.assertNotIn("border: 4px solid {accent};", settings_code)
+        radio_start = settings_code.index("QRadioButton::indicator {{")
+        radio_checked = settings_code.index("QRadioButton::indicator:checked {{")
+        radio_block = settings_code[radio_start:radio_checked]
+        self.assertIn("width: 18px;", radio_block)
+        self.assertIn("height: 18px;", radio_block)
+        self.assertIn("border-radius: 4px;", radio_block)
+
+    def test_resolve_app_icon_path_prefers_provided_asset_and_keeps_fallback(self) -> None:
+        self.assertTrue((PROJECT_ROOT / "assets" / "icons" / "STTEvo+.ico").is_file())
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            assets = root / "assets"
+            icons = assets / "icons"
+            icons.mkdir(parents=True)
+            official = icons / "STTEvo+.ico"
+            official.write_bytes(b"ico")
+            with mock.patch.object(config, "ASSETS_DIR", assets), mock.patch.object(config, "BASE_DIR", root):
+                self.assertEqual(config.resolve_app_icon_path(), official)
+                official.unlink()
+                legacy = root / "icon.ico"
+                legacy.write_bytes(b"legacy")
+                self.assertEqual(config.resolve_app_icon_path(), legacy)
+
     def test_dictation_starts_without_uia_focus_blocking(self) -> None:
         config.set_config("IS_MUTED", False, save=False, notify=False)
         pipeline = api.TranslationPipeline()

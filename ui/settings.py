@@ -5,9 +5,10 @@ import threading
 from typing import Any
 
 from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer
-from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -78,6 +79,43 @@ def _apply_dark_titlebar(hwnd: int) -> None:
         pass
 
 
+_WIN32_CURSOR_IDS = {
+    Qt.CursorShape.ArrowCursor: 32512,
+    Qt.CursorShape.IBeamCursor: 32513,
+    Qt.CursorShape.WaitCursor: 32514,
+    Qt.CursorShape.CrossCursor: 32515,
+    Qt.CursorShape.UpArrowCursor: 32516,
+    Qt.CursorShape.SizeVerCursor: 32645,
+    Qt.CursorShape.SizeHorCursor: 32644,
+    Qt.CursorShape.SizeFDiagCursor: 32642,
+    Qt.CursorShape.SizeBDiagCursor: 32643,
+    Qt.CursorShape.SizeAllCursor: 32646,
+    Qt.CursorShape.SplitVCursor: 32645,
+    Qt.CursorShape.SplitHCursor: 32644,
+    Qt.CursorShape.PointingHandCursor: 32649,
+    Qt.CursorShape.ForbiddenCursor: 32648,
+    Qt.CursorShape.OpenHandCursor: 32649,
+    Qt.CursorShape.ClosedHandCursor: 32649,
+}
+
+
+def _load_win32_cursor(shape: Qt.CursorShape) -> int:
+    """Charge le curseur système Windows correspondant à une forme Qt (0 si indisponible)."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        import ctypes
+
+        cursor_id = _WIN32_CURSOR_IDS.get(shape, 32512)
+        user32 = ctypes.windll.user32
+        user32.LoadCursorW.restype = ctypes.c_void_p
+        user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        handle = user32.LoadCursorW(None, ctypes.c_void_p(cursor_id))
+        return int(handle or 0)
+    except Exception:
+        return 0
+
+
 def _create_globe_pixmap(size_px: int = 16, accent_hex: str | None = None) -> QPixmap:
     pix = QPixmap(size_px, size_px)
     pix.fill(Qt.GlobalColor.transparent)
@@ -118,11 +156,11 @@ class SettingsWindow(QDialog):
         self._mic_vol_timer.setInterval(50)
         self._mic_vol_timer.timeout.connect(self._apply_windows_mic_volume_async)
 
-        self.resize(860, 660)
         self.setMinimumSize(760, 560)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self._apply_stylesheet()
         self._build_ui()
+        self._apply_initial_size()
         self.load_from_config()
 
         hud_bridge.hotkey_captured.connect(self._on_hotkey_captured)
@@ -133,6 +171,36 @@ class SettingsWindow(QDialog):
         hud_bridge.groq_test_finished.connect(self._on_groq_test_finished)
         hud_bridge.mic_volume_changed.connect(self._on_external_mic_volume_changed)
         hud_bridge.moderation_base_updated.connect(self._on_moderation_base_updated)
+
+    def _apply_initial_size(self) -> None:
+        """Choisit une largeur d'ouverture suffisante sans dépasser l'écran disponible."""
+        width = max(920, self.minimumSizeHint().width())
+        height = 660
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = min(width, max(self.minimumWidth(), available.width()))
+            height = min(height, max(self.minimumHeight(), available.height()))
+        self.resize(width, height)
+
+    def nativeEvent(self, event_type, message):
+        """Réapplique le curseur client après un passage par un bord de redimensionnement natif."""
+        if sys.platform == "win32" and bytes(event_type) == b"windows_generic_MSG":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+                if msg.message == 0x0020 and (msg.lParam & 0xFFFF) == 1:  # WM_SETCURSOR / HTCLIENT
+                    widget = QApplication.widgetAt(QCursor.pos())
+                    shape = widget.cursor().shape() if widget is not None else Qt.CursorShape.ArrowCursor
+                    handle = _load_win32_cursor(shape)
+                    if handle:
+                        ctypes.windll.user32.SetCursor(ctypes.c_void_p(handle))
+                        return True, 1
+            except Exception:
+                pass
+        return False, 0
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -344,15 +412,15 @@ class SettingsWindow(QDialog):
                 border-color: {accent};
             }}
             QRadioButton::indicator {{
-                width: 16px;
-                height: 16px;
-                border-radius: 8px;
-                border: 2px solid #475569;
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                border: 1px solid #475569;
                 background-color: #0f172a;
             }}
             QRadioButton::indicator:checked {{
-                border: 4px solid {accent};
-                background-color: {highlight};
+                background-color: {accent};
+                border-color: {accent};
             }}
             QSlider::groove:horizontal {{
                 height: 6px;

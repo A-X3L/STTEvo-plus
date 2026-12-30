@@ -705,12 +705,17 @@ def ensure_directories() -> None:
 
 
 def resolve_app_icon_path() -> Path | None:
-    """Retourne le chemin de l'icône personnalisée si fournie dans assets/ ou à la racine."""
-    for folder in (ASSETS_DIR, BASE_DIR):
+    """Retourne l'icône officielle STTEvo+ puis les icônes personnalisées de secours."""
+    candidates = [
+        ASSETS_DIR / "icons" / "STTEvo+.ico",
+        ASSETS_DIR / "icons" / "STTEvo+.png",
+    ]
+    for folder in (ASSETS_DIR / "icons", ASSETS_DIR, BASE_DIR):
         for name in ("app_icon.ico", "app_icon.png", "icon.ico", "icon.png"):
-            candidate = folder / name
-            if candidate.exists() and candidate.is_file():
-                return candidate
+            candidates.append(folder / name)
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate
     return None
 
 
