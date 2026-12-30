@@ -68,7 +68,10 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(get_msg("app_name"))
-    app.setWindowIcon(create_app_icon())
+    from PyQt6.QtGui import QIcon as _QIcon
+    from config import ASSETS_DIR as _ASSETS_DIR
+    _icon_path = _ASSETS_DIR / "icons" / "STTEvo+.ico"
+    app.setWindowIcon(_QIcon(str(_icon_path)) if _icon_path.exists() else create_app_icon())
     app.setQuitOnLastWindowClosed(False)
 
     should_open_engines_tab = False

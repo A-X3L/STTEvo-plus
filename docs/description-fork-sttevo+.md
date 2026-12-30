@@ -19,8 +19,8 @@ Afin de préserver la stabilité de la branche principale (*main*) et de garanti
 Le fork **STTEvo+** s'appuie sur la fondation logicielle robuste établie dans la branche principale :
 
 * **Interface Graphique & Intégration Windows 11 DWM** :
-  * Tuile translucide en verre dépoli (*Acrylic*, attribut DWM `38` via `dwmapi.dll`) ancrée au bord de l'écran par-dessus la barre des tâches via `screen.geometry()`.
-  * Repli automatique sur fond sombre opaque (`#1f1f1f`) avec coins arrondis (`DWMWCP_ROUND`) sous Windows 10 ou en cas d'incompatibilité matérielle.
+  * Tuile translucide en verre dépoli (*Acrylic*) via le pipeline SWCA (`SetWindowCompositionAttribute`, `ACCENT_ENABLE_ACRYLICBLURBEHIND`) sur fenêtre frameless et layered, avec canal alpha Qt (`WA_TranslucentBackground`). Sous Windows 11, `DWMWA_SYSTEMBACKDROP_TYPE` (`38`) est réglé sur `DWMSBT_NONE` et `DWMSBT_TRANSIENTWINDOW` n'est utilisé qu'en repli si SWCA échoue. La tuile est ancrée au bord de l'écran par-dessus la barre des tâches via `screen.geometry()`.
+  * Le même pipeline SWCA est utilisé sous Windows 10 (build < 22621). En cas d'échec des appels DWM/SWCA (ou hors Windows), repli sur un rendu sombre opaque (`#1f1f1f`) avec coins arrondis (`DWMWCP_ROUND`).
   * Languette rétractable manuelle (`DockTabWidget`) au ras de l'écran et gestion exclusive des paramètres via le **System Tray** (`QSystemTrayIcon`).
 * **Pipeline de traduction batch** :
   * **Google Gemini (`google-genai`)** : Capture audio multimodale en mémoire (`sounddevice` / `numpy`), optimisée pour l'argot *gaming* et la dictée fluide.
@@ -69,7 +69,8 @@ personnel et du nettoyage de ponctuation.
 * **Retour visuel** : halo cyan/ambre pulsant 1,2 s sur le HUD et la
   languette, source = couleur d'accent Windows (`DwmGetColorizationColor`).
 * **Sortie de secours** : `Escape` clavier global + clic droit HUD +
-  timeout 15 s sans commande → retour dictée auto.
+  expiration optionnelle si `COMMAND_MODE_TIMEOUT_SEC` est réglé sur une valeur positive
+  (défaut `0` : pas d'expiration automatique du mode commande) → retour dictée auto.
 
 **Découpage Tier 1 / Tier 2** :
 - **Tier 1 (Phase 1, buffer local)** : « remplace le dernier mot »,

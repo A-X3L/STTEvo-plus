@@ -15,7 +15,7 @@ Fork expérimental de *Speech to Translate Evolution*, STTEvo+ conserve le socle
 - [Configuration initiale](#configuration-initiale)
 - [Utilisation](#utilisation)
 - [Phrase Magique et mode commande](#phrase-magique-et-mode-commande)
-- [HUD Acrylic Windows 11](#hud-acrylic-windows-11)
+- [HUD translucide Windows — pipeline DWM/SWCA](#hud-translucide-windows--pipeline-dwmsca)
 - [Raccourcis clavier et manette Xbox](#raccourcis-clavier-et-manette-xbox)
 - [Validation et tests](#validation-et-tests)
 - [Sécurité et données](#sécurité-et-données)
@@ -25,7 +25,7 @@ Fork expérimental de *Speech to Translate Evolution*, STTEvo+ conserve le socle
 ## Fonctionnalités clés
 
 - **Dictée et traduction batch** : capture micro, transcription, traduction et traitement final injectés dans le champ actif.
-- **HUD Acrylic natif Windows 11** : matériau Desktop Acrylic DWM (`DwmSetWindowAttribute`), fenêtre non layered, coins arrondis en mode flottant, ancrage `top` / `left` / `right`, languette rétractable et pilotage par System Tray.
+- **HUD translucide Acrylic** : pipeline DWM/SWCA (`SetWindowCompositionAttribute`), fenêtre frameless et layered avec canal alpha Qt, voile RGBA et image de fond optionnelle, coins arrondis en mode flottant, ancrage `top` / `left` / `right`, languette rétractable et pilotage par System Tray.
 - **Double onde audio dynamique** : `CircularWaveWidget` affiche une onde polaire fixe (sans rotation) modulée par le spectre FFT réel à 24 bandes, complétée d'une seconde onde en opposition de phase colorée par décalage de teinte (+120°).
 - **Moteurs IA** : **Gemini** (`gemini-flash-lite-latest`, défaut), **Groq** (Whisper + LLM) et **BYOK** (deux étages HTTP vers un endpoint compatible OpenAI).
 - **Phrase Magique et mode commande Tier 1** : bascule vocale « Evo changement de mode », buffer local, correction du dernier mot, épellation, annulation, envoi, volume.
@@ -48,7 +48,7 @@ Le pipeline est **100 % batch** : vous parlez, terminez votre segment, puis l'ap
 
 ## Prérequis
 
-- **Windows 11** (build 22621 ou supérieur recommandé pour le backdrop DWM natif).
+- **Windows 11** (le pipeline SWCA gère aussi le repli Windows 10 build < 22621).
 - **Python 3.12** installé et accessible dans le `PATH`.
 - **PyQt6** et les autres dépendances listées dans [`requirements.txt`](requirements.txt), installées dans l'environnement virtuel `.venv`.
 - Un microphone fonctionnel.
@@ -124,19 +124,17 @@ En mode commande, les phrases s'accumulent dans un tampon local sans injection i
 
 Voir [`docs/description-fork-sttevo+.md`](docs/description-fork-sttevo+.md) et `core/command_mode.py` pour le détail.
 
-## HUD Acrylic Windows 11
+## HUD translucide Windows — pipeline DWM/SWCA
 
-L'interface utilise exclusivement **PyQt6** et les API DWM Windows via `ctypes` (`ui/acrylic.py`). Le flou n'est jamais simulé par une stylesheet.
+STTEvo+ utilise PyQt6 et les API Windows via `ctypes` (`ui/acrylic.py`) pour produire un HUD translucide avec flou d'arrière-plan. Le pipeline actuellement implémenté repose sur **DWM + `SetWindowCompositionAttribute` (SWCA)** ; il ne s'agit pas du backdrop natif `DWMSBT_TRANSIENTWINDOW`.
 
-- **Windows 11 (build ≥ 22621)** : les fenêtres `HudDrawerWindow` et `HudTabWindow` sont **non layered** (`WA_TranslucentBackground = False`) ; le backdrop DWM natif (`DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW`) fournit le matériau Desktop Acrylic. `SetWindowCompositionAttribute` n'est pas appelé lorsque le backdrop est accepté (`S_OK`). Sur build ≥ 26100, l'alpha du bitmap de redirection est activé (`DWMWA_REDIRECTIONBITMAP_ALPHA`).
-- **Windows 10 (build < 22621)** : repli historique `WS_EX_LAYERED` + `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`.
-- **Voile et opacité** : le curseur `ACRYLIC_OPACITY` module le voile RGBA peint par-dessus le matériau via une courbe non linéaire (`compute_acrylic_tint_alpha`), sans jamais masquer le flou DWM.
-- **Mode flottant** : coins arrondis (préférence DWM + bordure et clipping arrondis Qt) ; en mode ancré, coins carrés.
-- **Image de fond et accent** : image optionnelle en transparence et accent synchronisé sur Windows ou personnalisé.
-- **Prérequis système** : dans Windows, « Paramètres > Personnalisation > Couleurs > Effets de transparence » doit être activé ; sinon Windows remplace l'Acrylic par un aplat opaque quel que soit le réglage.
-- Les autres fenêtres (Atelier, Aide, sélecteur de langue) restent opaques.
-
-Le rendu DWM dépend du compositeur Windows : la validation automatisée doit être complétée par un contrôle visuel sur la machine cible.
+- **Fenêtres HUD :** `HudDrawerWindow` et `HudTabWindow` sont frameless et layered (`WS_EX_LAYERED`). Qt active `WA_TranslucentBackground=True` et `WA_NoSystemBackground=True` pour préserver le canal alpha nécessaire au rendu.
+- **Flou :** `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` applique le flou DWM. `DWMWA_SYSTEMBACKDROP_TYPE` est réglé sur `DWMSBT_NONE`. `DWMSBT_TRANSIENTWINDOW` n'est utilisé qu'en repli si SWCA échoue.
+- **Voile Acrylic :** le curseur `ACRYLIC_OPACITY` (10–95 %) pilote un voile RGBA peint par Qt via `compute_acrylic_tint_alpha()`. Ce curseur n'est pas une mesure directe de l'opacité finale du HUD.
+- **Image de fond :** optionnelle, peinte en couche distincte. Son curseur est limité à 5–85 % et utilise `compute_bg_image_opacity()`.
+- **Coins :** coins arrondis en mode flottant ; géométrie carrée en mode ancré, selon le code de peinture du HUD.
+- **Fenêtres de configuration :** Atelier, Aide et sélecteur de langue restent opaques.
+- **Compatibilité :** le rendu dépend du compositeur Windows, des effets de transparence système et de la composition Qt/DWM. Les diagnostics automatisés contrôlent les appels et la stabilité, pas l'opacité finale ni la qualité visuelle du flou. Dans Windows, « Paramètres > Personnalisation > Couleurs > Effets de transparence » doit être activé.
 
 ## Raccourcis clavier et manette Xbox
 
@@ -167,7 +165,7 @@ Get-ChildItem main.py, config.py, core\*.py, ui\*.py, tools\*.py, tests\*.py |
 .\.venv\Scripts\python.exe tools\diag_dwm.py
 ```
 
-Le rapport est écrit dans `tools\diag_dwm_report.txt` : HRESULT des appels, attributs effectifs et styles étendus. Sur Windows 11, attendre `WS_EX_LAYERED : NON`, `DWMWA_SYSTEMBACKDROP_TYPE = 3`, `DwmSetWindowAttribute(38)` en `S_OK` et `SetWindowCompositionAttribute` non exécuté.
+Le rapport est écrit dans `tools\diag_dwm_report.txt` : HRESULT des appels, attributs effectifs et styles étendus. Sur Windows 11, attendre `WS_EX_LAYERED : True`, `DWMWA_SYSTEMBACKDROP_TYPE = 1` (`NONE`), `DwmSetWindowAttribute(38)` en `S_OK` et `SetWindowCompositionAttribute` exécuté et accepté. Ce diagnostic contrôle les appels et attributs, pas l'opacité visuelle finale.
 
 ### Test de stabilité Acrylic (exécution réelle)
 
@@ -175,7 +173,7 @@ Le rapport est écrit dans `tools\diag_dwm_report.txt` : HRESULT des appels, att
 .\.venv\Scripts\python.exe tools\test_acrylic_stability.py --duration 15
 ```
 
-Le test ouvre le HUD ancré et flottant, la languette, l'Atelier de Configuration, exerce l'Audio Ducking et des workers COM. Sur Windows 11, il vérifie l'absence de `WS_EX_LAYERED` sur les deux fenêtres HUD, le backdrop `3`, les coins et le mode sombre ; sur Windows 10, le chemin layered + gradient SWCA. Résultat attendu : code de sortie `0` (`0x00000000`), aucune erreur ni avertissement `WS_EX_LAYERED`.
+Le test ouvre le HUD ancré et flottant, la languette, l'Atelier de Configuration, exerce l'Audio Ducking et des workers COM. Sur Windows 11, il vérifie que `WS_EX_LAYERED` est actif sur les deux fenêtres HUD, que le backdrop vaut `1` (`NONE`), ainsi que les coins et le mode sombre ; sur Windows 10, le chemin layered + gradient SWCA. Résultat attendu : code de sortie `0` (`0x00000000`), aucune erreur. Ce test vérifie la stabilité et les caractéristiques techniques de fenêtre, pas l'alpha final ni le rendu visuel du flou.
 
 ### Contrôle visuel manuel (Windows 11)
 
@@ -251,7 +249,7 @@ Le dossier `src/` présent à la racine contient des artefacts web historiques :
 - Aucune saisie textuelle dans l'interface principale.
 - Pas de streaming vocal continu, pas de moteur IA local, pas d'injection simultanée dans plusieurs fenêtres.
 - La reconnaissance et la traduction ne sont pas garanties parfaites.
-- L'opacité de base du matériau Acrylic est fixée par Windows ; le curseur module le voile peint au-dessus.
+- L'opacité perçue du HUD résulte de la composition entre le flou DWM/SWCA, le voile Qt et l'image de fond optionnelle ; les curseurs ne sont pas une mesure directe de l'opacité finale.
 
 ## Documentation
 

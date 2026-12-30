@@ -51,15 +51,16 @@ class _WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
 
 
 def compute_dwm_gradient_alpha(acrylic_opacity: float) -> int:
-    """Alpha très bas [0x04..0x28] envoyé à SetWindowCompositionAttribute pour laisser le flou DWM respirer."""
+    """Alpha minimal très faible [1..10] envoyé à SetWindowCompositionAttribute pour laisser le flou DWM respirer."""
     norm = max(0.0, min(1.0, (float(acrylic_opacity) - 0.10) / 0.85))
-    return int(round(4 + 36 * (norm ** 1.35)))
+    return int(round(1 + 9 * (norm ** 1.35))) or 1
 
 
 def compute_acrylic_tint_alpha(acrylic_opacity: float) -> int:
-    """Courbe non linéaire de voile Qt [10..124] : verre dépoli équilibré à 0.72 (~82), jamais > 130."""
-    norm = max(0.0, min(1.0, (float(acrylic_opacity) - 0.08) / 0.88))
-    return int(round(10 + 116 * (norm ** 1.48)))
+    """Progression fidèle au pourcentage sur 0..255 : 0.10 -> ~12, 0.50 -> ~128, 0.95 -> ~242."""
+    op = max(0.10, min(0.95, float(acrylic_opacity)))
+    norm = (op - 0.10) / 0.85
+    return int(round(12 + 230 * norm))
 
 
 def compute_bg_image_opacity(bg_opacity: float) -> float:
@@ -75,7 +76,11 @@ def _build_dwm_gradient_abgr(acrylic_opacity: float) -> int:
 
 
 def uses_native_win11_backdrop() -> bool:
-    """True uniquement sur Windows 11 (build >= 22621) où le backdrop DWM natif remplace le chemin layered."""
+    """True sur Windows 11 (build >= 22621), où DWMSBT_TRANSIENTWINDOW est neutralisé au profit de SWCA.
+
+    Le chemin principal reste SWCA sur fenêtre layered (canal alpha Qt) sur Windows 11 comme
+    sur Windows 10 ; DWMSBT_TRANSIENTWINDOW n'est utilisé qu'en repli si SWCA échoue.
+    """
     try:
         if sys.platform != "win32":
             return False
@@ -90,11 +95,12 @@ def configure_dwm_acrylic_window(
     no_activate: bool = True,
     acrylic_opacity: float = 0.72,
 ) -> bool:
-    """Applique le flou acrylique temps réel par SetWindowCompositionAttribute.
+    """Applique le flou acrylique temps réel par SetWindowCompositionAttribute (SWCA).
 
-    Windows 11 (build >= 22621) : fenêtre NON layered (aucun WS_EX_LAYERED) ; le matériau
-    DWMWA_SYSTEMBACKDROP_TYPE est fixé à DWMSBT_NONE puis le flou est porté par SWCA
-    (ACCENT_ENABLE_ACRYLICBLURBEHIND). Windows 10 : fenêtre layered + même accent SWCA.
+    Windows 11 (build >= 22621) : la fenêtre HUD est layered (WS_EX_LAYERED, canal alpha Qt
+    via WA_TranslucentBackground) ; DWMWA_SYSTEMBACKDROP_TYPE est fixé à DWMSBT_NONE puis le
+    flou est porté par SWCA (ACCENT_ENABLE_ACRYLICBLURBEHIND). Windows 10 : fenêtre layered
+    + même accent SWCA. DWMSBT_TRANSIENTWINDOW n'est utilisé qu'en repli si SWCA échoue.
     """
     if sys.platform != "win32" or not hwnd:
         return False
@@ -159,9 +165,9 @@ def configure_dwm_acrylic_window(
                 )
 
         # Flou temps réel : SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)
-        # sur fenêtre non layered (Windows 11) ou layered (Windows 10). Le canal alpha du
-        # backing store Qt est composé par DWM par-dessus ce matériau. Gradient sombre à
-        # alpha bas découplé du voile Qt pour éviter tout double voile opaque.
+        # sur fenêtre layered (Windows 11 comme Windows 10). Le canal alpha du backing store
+        # Qt est composé par DWM par-dessus ce matériau. Gradient sombre à alpha bas découplé
+        # du voile Qt pour éviter tout double voile opaque.
         gradient_abgr = _build_dwm_gradient_abgr(acrylic_opacity)
         accent = _ACCENT_POLICY(4, 2, gradient_abgr, 0)
         data = _WINDOWCOMPOSITIONATTRIBDATA(
@@ -234,7 +240,7 @@ def paint_acrylic_backdrop(
     rounded_corners: bool = False,
     corner_radius: float = 8.0,
 ) -> None:
-    """Peint un voile Qt calibré non linéairement par-dessus le flou acrylique DWM.
+    """Peint un voile Qt (alpha via compute_acrylic_tint_alpha) par-dessus le flou acrylique SWCA.
 
     Le chemin par défaut (rounded_corners=False) n'utilise que fillRect/drawRect.
     Avec rounded_corners=True, le voile est clippé via QPainterPath.addRoundedRect et
@@ -265,28 +271,28 @@ def paint_acrylic_backdrop(
     pulse_mod = max(0.75, min(1.25, 1.0 + (float(command_pulse) - 1.0) * halo_strength))
 
     if etat == "erreur":
-        base_tint = QColor(56, 22, 26, min(130, tint_alpha + 14))
+        base_tint = QColor(56, 22, 26, min(250, tint_alpha + 14))
     elif use_rainbow:
         halo_col = command_halo_color or accent
         base_tint = QColor(
             min(255, int(round(24 + halo_col.red() * 0.22 * halo_strength))),
             min(255, int(round(26 + halo_col.green() * 0.22 * halo_strength))),
             min(255, int(round(32 + halo_col.blue() * 0.22 * halo_strength))),
-            min(130, max(10, int(round((tint_alpha + 14 * halo_strength) * pulse_mod)))),
+            min(250, max(10, int(round((tint_alpha + 14 * halo_strength) * pulse_mod)))),
         )
     elif etat == "ecoute":
         base_tint = QColor(
             min(255, int(24 + accent.red() * 0.14)),
             min(255, int(26 + accent.green() * 0.14)),
             min(255, int(32 + accent.blue() * 0.14)),
-            min(130, tint_alpha + 10),
+            min(250, tint_alpha + 10),
         )
     elif etat == "transcription":
         base_tint = QColor(
             min(255, int(26 + accent.red() * 0.18)),
             min(255, int(28 + accent.green() * 0.18)),
             min(255, int(34 + accent.blue() * 0.18)),
-            min(130, tint_alpha + 10),
+            min(250, tint_alpha + 10),
         )
     elif is_muted:
         base_tint = QColor(26, 28, 34, tint_alpha)

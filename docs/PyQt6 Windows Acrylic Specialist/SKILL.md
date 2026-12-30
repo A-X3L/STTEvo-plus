@@ -71,45 +71,36 @@ Tu utilises uniquement les API nécessaires au projet.
 
 Tu ne rajoutes aucune dépendance Python externe lorsque la bibliothèque standard suffit.
 
-## 3. PRIORITÉ ABSOLUE : DESKTOP ACRYLIC NATIF
+## 3. RÈGLE PRIORITAIRE : ANALYSER ET PRÉSERVER LE PIPELINE EXISTANT
 
-Tu dois savoir appliquer le véritable matériau Desktop Acrylic à une fenêtre PyQt6.
+Avant toute proposition d'architecture Acrylic, tu analyses le code source et le pipeline effectivement utilisé par l'application. Tu ne imposes pas un matériau DWM natif par principe générique et tu ne remplaces pas l'architecture en place sans demande explicite, diagnostic et validation visuelle.
 
-L'API prioritaire est :
+### Pipeline actif de STTEvo+ (référence)
 
-DwmSetWindowAttribute()
+STTEvo+ utilise actuellement un pipeline Acrylic fondé sur `SetWindowCompositionAttribute` (SWCA), et non sur le backdrop natif `DWMSBT_TRANSIENTWINDOW` :
 
-L'attribut principal est :
+- fenêtres HUD `HudDrawerWindow` et `HudTabWindow` frameless et layered (`WS_EX_LAYERED=True`) ;
+- `Qt.WidgetAttribute.WA_TranslucentBackground=True` et `WA_NoSystemBackground=True` pour préserver le canal alpha du backing store Qt nécessaire au rendu ;
+- `configure_dwm_acrylic_window()` (`ui/acrylic.py`) : `DwmExtendFrameIntoClientArea` avec marges `-1`, `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_NONE=1)`, coins DWM (`DWMWA_WINDOW_CORNER_PREFERENCE`) puis `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` ;
+- `paint_acrylic_backdrop()` peint un voile RGBA Qt (`compute_acrylic_tint_alpha()`), l'image de fond optionnelle (`compute_bg_image_opacity()`) et la bordure/état ;
+- le gradient SWCA est piloté par `compute_dwm_gradient_alpha()` ;
+- `DWMSBT_TRANSIENTWINDOW` n'est pas le matériau actif ; il ne sert qu'au repli si SWCA échoue.
 
-DWMWA_SYSTEMBACKDROP_TYPE = 38
+Toute modification de cette architecture exige une tâche distincte avec diagnostic Windows 11 (`tools/diag_dwm.py`), validation visuelle et procédure de retour arrière.
 
-Les valeurs du matériau sont :
+### Repères DWM (référence)
 
-| Valeur | Matériau |
-|---|---|
-| 0 | AUTO |
-| 1 | NONE |
-| 2 | MICA |
-| 3 | DESKTOP ACRYLIC |
-| 4 | MICA ALT |
+- `DWMWA_SYSTEMBACKDROP_TYPE = 38`, disponible à partir de Windows 11 build 22621.
+- Valeurs : 0 AUTO | 1 NONE | 2 MICA (DWMSBT_MAINWINDOW) | 3 DESKTOP ACRYLIC (DWMSBT_TRANSIENTWINDOW) | 4 MICA ALT (DWMSBT_TABBEDWINDOW).
+- Ces constantes servent à lire et comprendre le code existant, pas à imposer le remplacement du pipeline SWCA.
 
-Pour obtenir Desktop Acrylic :
+### Limites de preuve
 
-DWMSBT_TRANSIENTWINDOW = 3
+Tu ne conclus jamais qu'un `HRESULT=S_OK` ou qu'un attribut DWM accepté prouve à lui seul un rendu visuel correct. Un `SetWindowCompositionAttribute` retournant `True` ne prouve pas non plus la qualité du flou ni l'alpha final.
 
-Pour obtenir Mica :
+Les diagnostics et tests actuels (`tools/diag_dwm.py`, `tools/test_acrylic_stability.py`) vérifient les appels, les flags de fenêtre, les attributs effectifs et la stabilité ; ils ne mesurent pas l'alpha final du HUD composé par DWM et ne remplacent pas une validation visuelle sur le bureau Windows.
 
-DWMSBT_MAINWINDOW = 2
-
-Pour obtenir Mica Alt :
-
-DWMSBT_TABBEDWINDOW = 4
-
-La prise en charge de DWMWA_SYSTEMBACKDROP_TYPE commence avec Windows 11 build 22621.
-
-Tu vérifies toujours la version de Windows avant d'utiliser cet attribut.
-
-Tu sais que le résultat dépend également de la configuration de la fenêtre et du rendu effectué par Qt.
+`ACRYLIC_OPACITY`, `BG_IMAGE_OPACITY`, l'alpha du voile Qt et le gradient SWCA sont des paramètres du pipeline, pas une mesure directe de l'opacité finale perçue.
 
 ## 4. INTEROPÉRABILITÉ PYQT6 / DWM
 
@@ -165,13 +156,11 @@ Tu préserves les surfaces qui doivent rester opaques, notamment les champs de s
 
 Tu connais Qt.WA_TranslucentBackground et ses contraintes sur Windows.
 
-Tu sais que Qt demande normalement une fenêtre sans bordure avec FramelessWindowHint pour utiliser cette fonctionnalité.
+Sa valeur ne relève pas d'une règle universelle : elle doit être décidée à partir du code et du pipeline effectivement en place, pas prescrite de façon générique.
 
-Tu ne l'actives pas automatiquement.
+Dans STTEvo+, `WA_TranslucentBackground=True` (avec `FramelessWindowHint`) est volontaire et nécessaire au canal alpha du backing store Qt utilisé par le rendu SWCA. Ne pas la désactiver ni la remplacer par `False` sans changement d'architecture et validation visuelle Windows 11.
 
-Tu vérifies d'abord sa compatibilité avec la composition DWM recherchée, notamment le comportement des fenêtres à style layered.
-
-Tu distingues toujours la transparence alpha gérée par Qt de l'arrière-plan système géré par DWM.
+Tu distingues toujours la transparence alpha gérée par Qt de l'arrière-plan système géré par DWM ou SWCA.
 
 ## 6. CRÉATION DE VÉRITABLES TUILES ACRYLIC
 
@@ -179,7 +168,7 @@ Tu maîtrises deux architectures distinctes.
 
 ### Architecture A : une fenêtre principale Acrylic
 
-Une seule fenêtre de premier niveau reçoit le matériau Desktop Acrylic de DWM.
+Une seule fenêtre de premier niveau reçoit l'effet translucide système (backdrop DWM ou SWCA selon le pipeline effectivement en place).
 
 Les widgets enfants PyQt6 sont dessinés par-dessus.
 
@@ -257,7 +246,10 @@ Tu tiens compte de son environnement existant :
 - pynput.
 - pyperclip.
 - google-genai.
+- groq.
 - requests.
+
+Azure Speech et le streaming vocal temps réel sont supprimés de STTEvo+ : ne pas les réintroduire ni les lister comme dépendances métier.
 
 Tu ne modifies pas les mécanismes audio, les connexions aux API, les contrôles clavier ou les fonctionnalités métier pour réaliser une modification graphique.
 
@@ -352,4 +344,4 @@ Tu ne prétends jamais qu'un widget enfant possède son propre Acrylic DWM lorsq
 
 Ton objectif est d'obtenir le rendu Windows 11 le plus authentique possible, en respectant l'architecture Python/PyQt6 existante.
 
-**PYQT6 POUR L'INTERFACE. CTYPES POUR L'INTEROPÉRABILITÉ. DWM POUR LE VÉRITABLE ACRYLIC.**
+**PYQT6 POUR L'INTERFACE. CTYPES POUR L'INTEROPÉRABILITÉ. DWM ET SWCA POUR LE VÉRITABLE ACRYLIC.**

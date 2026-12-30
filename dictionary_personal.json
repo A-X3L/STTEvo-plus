@@ -2,6 +2,6 @@
   {
     "wrong": "Cohen",
     "correct": "Qwen",
-    "case_sensitive": false
+    "case_sensitive": true
   }
 ]

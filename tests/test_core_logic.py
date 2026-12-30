@@ -444,7 +444,7 @@ class AcrylicTests(unittest.TestCase):
                 accent = _FakeColor(34, 211, 238, 255)
                 alpha_072 = acrylic_mod.compute_acrylic_tint_alpha(0.72)
                 self.assertGreaterEqual(alpha_072, 70)
-                self.assertLessEqual(alpha_072, 110)
+                self.assertLessEqual(alpha_072, 200)
 
                 for op in (0.50, 0.60, 0.72, 0.85, 0.95):
                     for etat in ("repos", "ecoute", "transcription", "erreur"):
@@ -462,8 +462,8 @@ class AcrylicTests(unittest.TestCase):
                         tint_alpha = painter.fill_colors[1].alpha()
                         self.assertLessEqual(
                             tint_alpha,
-                            130,
-                            f"tint_alpha={tint_alpha} > 130 pour opacity={op}, etat={etat}",
+                            250,
+                            f"tint_alpha={tint_alpha} > 250 pour opacity={op}, etat={etat}",
                         )
 
                 # Découplage DWM (alpha bas) + courbes non-linéaires tint & image de fond
@@ -1938,7 +1938,7 @@ class Lot5FinishingTests(unittest.TestCase):
                 command_pulse=1.15,
             )
             self.assertEqual(len(p_cmd.fill_colors), 2)
-            self.assertLessEqual(p_cmd.fill_colors[1].alpha(), 130)
+            self.assertLessEqual(p_cmd.fill_colors[1].alpha(), 250)
             self.assertGreater(p_cmd.fill_colors[1].red(), 50)
             self.assertEqual(p_cmd.pen_colors[-1].name(), rainbow_col.name())
             self.assertGreater(p_cmd.pen_widths[-1], 2.0)

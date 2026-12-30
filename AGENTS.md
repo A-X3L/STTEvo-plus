@@ -58,7 +58,7 @@ L'application est **100 % voix** (comme Win+H). Aucune zone de saisie de texte d
 **STTEvo+** est un utilitaire de bureau Windows 11 natif pour :
 - Dictée vocale instantanée et traduction batch via Gemini Flash Lite, Groq ou BYOK.
 - Injection automatique du texte traduit dans le champ actif (jeux, Discord, navigateurs, éditeurs) via presse-papiers (`pyperclip`) ou frappe simulée (`pynput`).
-- HUD translucide Desktop Acrylic (DWM Windows 11) ancré `top`/`left`/`right` ou flottant, réversible en languette rétractable, pilotable via System Tray.
+- HUD translucide Acrylic (pipeline DWM/SWCA Windows 11) ancré `top`/`left`/`right` ou flottant, réversible en languette rétractable, pilotable via System Tray.
 
 **Dépendances métier** : `NumPy`, `sounddevice`, `pycaw`, `comtypes`, `pynput`, `pyperclip`, `google-genai`, `groq`, `requests`.
 
@@ -155,7 +155,7 @@ Thread UI sacré : aucune I/O bloquante (audio, requêtes API, injection) sur le
 Pont hud_bridge & ActivityState : toute communication workers → UI passe par hud_bridge (pyqtSignal). ActivityState est la source unique de vérité pour l'état (repos, ecoute, transcription, erreur, commande), la sourdine, le niveau audio lissé et le spectre FFT.
 
 ### 4.B — DWM Acrylic (HUD uniquement)
-Périmètre acrylique : seuls HudTabWindow et HudDrawerWindow utilisent le matériau Desktop Acrylic. SettingsWindow, LanguageDialog et tous les sous-dialogs restent opaques (#1f1f1f + _apply_dark_titlebar uniquement).
+Périmètre acrylique : seuls HudTabWindow et HudDrawerWindow utilisent le rendu translucide Acrylic (pipeline DWM/SWCA). SettingsWindow, LanguageDialog et tous les sous-dialogs restent opaques (#1f1f1f + _apply_dark_titlebar uniquement).
 
 #### 4.B.1 — API & constantes DWM
 Utiliser DwmSetWindowAttribute() avec vérification systématique du HRESULT.
@@ -175,38 +175,51 @@ Récupérer QWidget.winId() uniquement après création effective de la fenêtre
 
 Appliquer configure_dwm_acrylic_window() au showEvent et à chaque changement de géométrie significatif (mais pas à chaque paintEvent).
 
-#### 4.B.3 — Ne pas masquer le matériau DWM
-Inspecter les stylesheets Qt (QSS), palettes et autoFillBackground : aucun fond opaque ne doit recouvrir l'acrylique système.
+#### 4.B.3 — Ne pas masquer le flou SWCA
+Inspecter les stylesheets Qt (QSS), palettes, `autoFillBackground`, surfaces parentes/enfants et `paintEvent()` afin d'éviter qu'un fond opaque masque le flou produit par Windows.
 
-Les couleurs RGBA sont autorisées pour les widgets enfants, mais les zones nécessitant une lisibilité stricte (champs de saisie, tableaux) restent opaques.
+Les couleurs RGBA sont autorisées pour les widgets enfants. Les zones nécessitant une lisibilité stricte (champs de saisie, tableaux) peuvent rester opaques.
 
-Qt.WA_TranslucentBackground uniquement en combinaison avec FramelessWindowHint, et uniquement sur Windows 10 (build < 22621) — voir §4.B.4. Sur Windows 11, `WA_TranslucentBackground = False` (setAttribute(..., False)) est obligatoire sur les fenêtres HUD.
+**État du fork STTEvo+ :** les deux fenêtres HUD (`HudDrawerWindow` et `HudTabWindow`) activent `Qt.WidgetAttribute.WA_TranslucentBackground=True` et `WA_NoSystemBackground=True`. Cette configuration est volontaire : elle fournit le canal alpha du backing store Qt utilisé par le rendu SWCA.
 
-Formule de teinte dans paint_acrylic_backdrop() : courbe non linéaire `compute_acrylic_tint_alpha(op) = int(round(10 + 116 * norm ** 1.48))` avec `norm = clamp((op - 0.08) / 0.88, 0.0, 1.0)` (à ACRYLIC_OPACITY=0.72 → ~82/255 ≈ 32 % ; à 0.10 → 10/255). Contrainte stricte : tint_alpha ∈ [70, 110] à 0.72, jamais > 130 sur [0.10, 0.95]. Un tint_alpha trop élevé masque le flou DWM (bug historique).
+Ne pas remplacer cette configuration par `False` ni la supprimer sans modification de l'architecture Acrylic et validation visuelle Windows 11.
 
-#### 4.B.4 — Séparation Windows 10 / Windows 11 (CRITIQUE)
-La stratégie acrylique dépend de sys.getwindowsversion().build (helper uses_native_win11_backdrop() dans ui/acrylic.py) :
+Distinguer :
+- le flou d'arrière-plan généré par DWM via SWCA ;
+- le voile coloré RGBA peint par Qt ;
+- l'opacité de l'image de fond, peinte comme couche séparée ;
+- l'opacité finale perçue, qui dépend de la composition de ces couches, du bureau Windows et des réglages système.
 
-**Windows 11 (build ≥ 22621) — pipeline officiel natif, fenêtre NON layered :**
-- WA_TranslucentBackground est ACTIVÉ (setAttribute(..., True)) sur HudDrawerWindow et HudTabWindow, dans `__init__` avant toute création de HWND : `self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)`. En effet WA_TranslucentBackground force le canal alpha du backing store Qt, nécessaire au flou SWCA (SetWindowCompositionAttribute) qui fonctionne avec WS_EX_LAYERED. DWMSBT_TRANSIENTWINDOW (background acrylic) est neutralisé par configure_dwm_acrylic_window.
-- Séquence appliquée par configure_dwm_acrylic_window() : DwmExtendFrameIntoClientArea(hwnd, marges -1) + DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_NONE=1) + DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE=33, 2) + SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND, gradient alpha bas). Sur Windows 10, WS_EX_LAYERED est actif ; sur Windows 11, WS_EX_LAYERED est aussi actif (forçant le canal alpha).
-- paintEvent / paint_acrylic_backdrop() ne peint qu'un voile RGBA léger en CompositionMode_Source, d'alpha proportionnel au curseur 10 %..100 % (tint_alpha = compute_acrylic_tint_alpha(), bornes §4.B.3), plus l'image de fond optionnelle et la bordure. En mode flottant (HudDrawerWindow, `rounded_corners=True`), le voile est clippé via QPainterPath.addRoundedRect (import local) et la bordure est tracée par drawRoundedRect ; le chemin par défaut `rounded_corners=False` reste strictement fillRect/drawRect.
+#### 4.B.4 — Pipeline Acrylic actuel : Windows 10 et Windows 11
+Le fork utilise actuellement un pipeline Acrylic basé sur `SetWindowCompositionAttribute` (SWCA), et non le backdrop Desktop Acrylic natif `DWMSBT_TRANSIENTWINDOW`.
 
-**Windows 10 (build < 22621) — pipeline historique layered, inchangé :**
-- WA_TranslucentBackground reste activé (fenêtre layered WS_EX_LAYERED).
-- Sur fenêtre layered, DWMWA_SYSTEMBACKDROP_TYPE est ignoré par DWM (no-op silencieux, retourne S_OK — piège classique) : seul SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) avec AccentState=4 produit le rendu acrylique.
-- Le GradientColor ABGR de SetWindowCompositionAttribute est synchronisé sur ACRYLIC_OPACITY via compute_dwm_gradient_alpha() (alpha strictement non nul à 10 %, 2/255, borné ≤ 0x30 à 95 %).
-- Ne jamais return True après DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE) sur ce chemin : le fallback SetWindowCompositionAttribute doit toujours s'exécuter, quel que soit le HRESULT.
+**Windows 11 (build ≥ 22621) — pipeline SWCA actuel :**
+- Les fenêtres HUD sont frameless et layered (`WS_EX_LAYERED=True`). Le flag layered est produit par l'activation de `WA_TranslucentBackground` côté Qt ; `tools/diag_dwm.py` le vérifie via `GetWindowLongW(GWL_EXSTYLE)`.
+- `WA_TranslucentBackground=True` et `WA_NoSystemBackground=True` sont activés afin de préserver le canal alpha Qt.
+- `configure_dwm_acrylic_window()` étend le frame DWM, règle `DWMWA_SYSTEMBACKDROP_TYPE=DWMSBT_NONE`, configure les coins DWM et applique le flou via `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`.
+- `DWMSBT_TRANSIENTWINDOW` n'est pas le matériau actif du pipeline actuel ; il n'est utilisé qu'en repli si SWCA échoue.
+- `paint_acrylic_backdrop()` peint ensuite le voile RGBA Qt, l'image de fond optionnelle et les éléments de bordure/état. En mode flottant (`HudDrawerWindow`, `rounded_corners=True`), le voile est clippé via `QPainterPath.addRoundedRect` et la bordure est tracée par `drawRoundedRect` ; le chemin par défaut `rounded_corners=False` reste `fillRect`/`drawRect`.
 
-Diagnostic obligatoire avant tout debug acrylique : python tools/diag_dwm.py → produit tools/diag_dwm_report.txt avec HRESULT des Set, WS_EX_LAYERED, attributs effectifs via DwmGetWindowAttribute. Vérifier en priorité :
+**Windows 10 (build < 22621) — pipeline SWCA :**
+- Le flou est également produit par `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`.
+- La fenêtre layered et le canal alpha Qt sont nécessaires à cette composition.
+- Le gradient SWCA est piloté par `compute_dwm_gradient_alpha()` ; il ne représente pas l'opacité finale de l'HUD.
 
-- Windows 11 attendu : WS_EX_LAYERED = True, DWMWA_SYSTEMBACKDROP_TYPE effectif = 1, DwmSetWindowAttribute(38, 1) = 0x00000000 (S_OK) ; le flou SWCA fonctionne avec le canal alpha Qt.
-- Validation automatisée : .venv\\Scripts\\python.exe tools\\test_acrylic_stability.py --duration 10 (adapte ses vérifications au build : Win11 = layered + SWCA + backdrop 1 ; Win10 = layered + SWCA gradient).
-- Windows 10 attendu : WS_EX_LAYERED = True, SetWindowCompositionAttribute : True, GradientColor non nul synchronisé sur ACRYLIC_OPACITY.
-- Validation automatisée : .venv\\Scripts\\python.exe tools\\test_acrylic_stability.py --duration 10 (adapte ses vérifications au build : Win11 = layered + SWCA + backdrop 1 ; Win10 = layered + SWCA gradient).
+**Réglages et courbes :**
+- `ACRYLIC_OPACITY` est stocké comme fraction de `0.10` à `0.95` (curseur UI 10–95 %).
+- `compute_acrylic_tint_alpha()` convertit cette valeur en alpha du voile Qt via une fonction dédiée (dans la version actuelle du code : conversion linéaire, 12/255 à 0.10 et 242/255 à 0.95).
+- `compute_dwm_gradient_alpha()` pilote l'alpha transmis à SWCA (dans la version actuelle : 1 à 10 sur la plage 0.10–0.95) ; il s'agit d'un paramètre du pipeline, pas d'une mesure d'opacité visuelle.
+- `BG_IMAGE_OPACITY` est stocké comme fraction de `0.05` à `0.85` (curseur UI 5–85 %) et appliqué séparément à l'image via `compute_bg_image_opacity()` (dans la version actuelle : 0.03 à 0.75, courbe non linéaire).
+- Les deux couches alpha sont indépendantes. Ne pas les assimiler à une mesure directe de la transparence finale de la fenêtre.
+
+**Diagnostic :**
+- `python tools/diag_dwm.py` contrôle les attributs, HRESULT, flags de fenêtre et appels SWCA ; il ne mesure pas l'opacité visuelle finale.
+- `python tools/test_acrylic_stability.py --duration 15` vérifie la stabilité et les caractéristiques techniques de fenêtre ; ce n'est pas un test colorimétrique ni une certification visuelle du flou.
+- Un HRESULT `S_OK` ou un attribut DWM accepté ne prouve pas à lui seul un rendu visuel correct. Sur une fenêtre layered, `DWMWA_SYSTEMBACKDROP_TYPE` peut retourner `S_OK` sans produire d'effet : le flou est porté par SWCA.
+- Toute validation de rendu final reste manuelle sur la machine Windows 11 cible, avec les effets de transparence Windows activés.
 
 #### 4.B.5 — Fallback opaque
-Si l'appel DWM échoue ou si build < 22621, basculer proprement sur un rendu sombre opaque #1f1f1f à coins arrondis. Ne jamais laisser la fenêtre sans fond ni backdrop (rendu fantôme).
+Si les appels DWM/SWCA échouent (ou hors Windows), basculer proprement sur un rendu sombre opaque #1f1f1f à coins arrondis. Ne jamais laisser la fenêtre sans fond ni backdrop (rendu fantôme).
 
 #### 4.B.6 — Zéro crash DWM
 ❌ Interdiction absolue d'appliquer QGraphicsDropShadowEffect sur une fenêtre principale utilisant DWM/transparence → provoque UpdateLayeredWindowIndirect failed.
@@ -273,5 +286,7 @@ Ces 4 critères dépendent du compositeur DWM et ne peuvent pas être validés p
 □ Fenêtres & états : Tiroir ancré (top/left/right), Languette ancrée, Tiroir flottant, et distinction nette entre ecoute, transcription, erreur, commande.
 Pré-test recommandé : tint_alpha=0 temporaire dans paint_acrylic_backdrop() → si flou visible, DWM fonctionne (calibrer alpha) ; si transparent net, vérifier return True prématuré ; si opaque, vérifier paintEvent / stylesheet.
 
-PYQT6 POUR L'INTERFACE. CTYPES POUR L'INTEROPÉRABILITÉ. DWM POUR LE VÉRITABLE ACRYLIC.
+> Les captures Test 3 de l'Atelier de Configuration montrent les curseurs Acrylic à 10 %, 51 % et 95 %, ainsi que l'opacité de l'image à 35 %. Elles confirment l'affichage des réglages de l'interface à la date du test. Elles ne prouvent pas à elles seules que le flou SWCA est actif, ni ne mesurent l'alpha final composé par DWM. La validation visuelle doit observer le HUD lui-même sur le bureau Windows.
+
+PYQT6 POUR L'INTERFACE. CTYPES POUR L'INTEROPÉRABILITÉ. DWM/SWCA POUR LE VÉRITABLE ACRYLIC.
 

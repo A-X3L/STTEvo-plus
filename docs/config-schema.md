@@ -9,6 +9,15 @@
   `CUSTOM_ACCENT_COLOR`, `BG_IMAGE_ENABLED`, `BG_IMAGE_PATH`,
   `BG_IMAGE_OPACITY`, `IS_MUTED`, `GEMINI_API_KEY`, `GEMINI_MODEL`
 
+## Apparence HUD
+
+| Clé | Type | Plage UI | Valeur par défaut | Stockage |
+|---|---|---:|---:|---|
+| `ACRYLIC_OPACITY` | float | 0.10–0.95 (10–95 %) | `0.72` | fraction décimale ; pilote le voile RGBA Qt via `compute_acrylic_tint_alpha()` |
+| `BG_IMAGE_OPACITY` | float | 0.05–0.85 (5–85 %) | `0.35` | fraction décimale ; opacité de l'image, couche distincte via `compute_bg_image_opacity()` |
+
+**Attention :** ces valeurs ne correspondent pas directement à l'alpha final de la fenêtre. La composition combine le flou SWCA/DWM, le voile Qt et éventuellement l'image de fond. Dans l'état actuel du code, `compute_acrylic_tint_alpha()` mappe 0.10 → 12/255 et 0.95 → 242/255 (progression linéaire), et `compute_bg_image_opacity()` mappe 0.05 → 0.03 et 0.85 → 0.75 (courbe non linéaire).
+
 ## Clés supprimées (migration requise)
 - ❌ `AZURE_SPEECH_KEY`
 - ❌ `AZURE_SPEECH_REGION`
@@ -55,7 +64,8 @@
 ### Mode commande
 - `MAGIC_PHRASE` : `"evo changement de mode"`
 - `MAGIC_PHRASE_ENABLED` : bool, `true`
-- `COMMAND_MODE_TIMEOUT_SEC` : int, `15`
+- `COMMAND_MODE_TIMEOUT_SEC` : int, `0..120` (défaut `0`)
+  - `0` signifie que le mode commande ne se désactive pas automatiquement par expiration. Une valeur positive active une expiration en secondes.
 
 ### Ponctuation
 - `PUNCTUATION_CLEANUP` : `"prompt_only"` | `"prompt_and_strip"` | `"off"`
