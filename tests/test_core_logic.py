@@ -476,6 +476,26 @@ class AcrylicTests(unittest.TestCase):
                 self.assertLess(dwm_72, dwm_95)
 
                 self.assertLess(acrylic_mod.compute_acrylic_tint_alpha(0.10), 25)
+                # Non-régression : progression linéaire du voile Qt et alpha DWM bas borné.
+                self.assertEqual(acrylic_mod.compute_acrylic_tint_alpha(0.10), 12)
+                self.assertEqual(acrylic_mod.compute_acrylic_tint_alpha(0.51), 123)
+                self.assertEqual(acrylic_mod.compute_acrylic_tint_alpha(0.95), 242)
+                self.assertEqual(acrylic_mod.compute_dwm_gradient_alpha(0.10), 1)
+                self.assertEqual(acrylic_mod.compute_dwm_gradient_alpha(0.95), 10)
+
+                # Non-régression : SWCA Acrylic doit utiliser AccentFlags=0. Le flag 2
+                # (états non Acrylic) ajoute sur Windows 11 une couche sombre quasi opaque
+                # qui écrase le voile Qt à faible opacité (10 %).
+                self.assertNotIn("_ACCENT_POLICY(4, 2", acrylic_src)
+                for op in (0.10, 0.51, 0.72, 0.95):
+                    policy = acrylic_mod._build_accent_policy(op)
+                    self.assertEqual(policy.AccentState, 4)
+                    self.assertEqual(policy.AccentFlags, 0)
+                    self.assertEqual(policy.AnimationId, 0)
+                    self.assertEqual(
+                        policy.GradientColor, acrylic_mod._build_dwm_gradient_abgr(op)
+                    )
+
                 self.assertLess(acrylic_mod.compute_bg_image_opacity(0.35), 0.35)
                 self.assertLess(
                     acrylic_mod.compute_bg_image_opacity(0.10),

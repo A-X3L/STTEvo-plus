@@ -129,8 +129,8 @@ Voir [`docs/description-fork-sttevo+.md`](docs/description-fork-sttevo+.md) et `
 STTEvo+ utilise PyQt6 et les API Windows via `ctypes` (`ui/acrylic.py`) pour produire un HUD translucide avec flou d'arrière-plan. Le pipeline actuellement implémenté repose sur **DWM + `SetWindowCompositionAttribute` (SWCA)** ; il ne s'agit pas du backdrop natif `DWMSBT_TRANSIENTWINDOW`.
 
 - **Fenêtres HUD :** `HudDrawerWindow` et `HudTabWindow` sont frameless et layered (`WS_EX_LAYERED`). Qt active `WA_TranslucentBackground=True` et `WA_NoSystemBackground=True` pour préserver le canal alpha nécessaire au rendu.
-- **Flou :** `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` applique le flou DWM. `DWMWA_SYSTEMBACKDROP_TYPE` est réglé sur `DWMSBT_NONE`. `DWMSBT_TRANSIENTWINDOW` n'est utilisé qu'en repli si SWCA échoue.
-- **Voile Acrylic :** le curseur `ACRYLIC_OPACITY` (10–95 %) pilote un voile RGBA peint par Qt via `compute_acrylic_tint_alpha()`. Ce curseur n'est pas une mesure directe de l'opacité finale du HUD.
+- **Flou :** `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` avec `AccentFlags=0` applique le flou DWM. `DWMWA_SYSTEMBACKDROP_TYPE` est réglé sur `DWMSBT_NONE`. `DWMSBT_TRANSIENTWINDOW` n'est utilisé qu'en repli si SWCA échoue.
+- **Voile Acrylic :** le curseur `ACRYLIC_OPACITY` (10–95 %) pilote un voile RGBA peint par Qt via `compute_acrylic_tint_alpha()` (progression linéaire : 12/255 à 10 %, 242/255 à 95 %). Ce curseur n'est pas une mesure directe de l'opacité finale du HUD, mais `AccentFlags=0` évite la couche sombre fixe qui écrasait la progression à faible opacité.
 - **Image de fond :** optionnelle, peinte en couche distincte. Son curseur est limité à 5–85 % et utilise `compute_bg_image_opacity()`.
 - **Coins :** coins arrondis en mode flottant ; géométrie carrée en mode ancré, selon le code de peinture du HUD.
 - **Fenêtres de configuration :** Atelier, Aide et sélecteur de langue restent opaques.

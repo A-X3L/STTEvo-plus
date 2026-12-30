@@ -16,7 +16,7 @@
 | `ACRYLIC_OPACITY` | float | 0.10–0.95 (10–95 %) | `0.72` | fraction décimale ; pilote le voile RGBA Qt via `compute_acrylic_tint_alpha()` |
 | `BG_IMAGE_OPACITY` | float | 0.05–0.85 (5–85 %) | `0.35` | fraction décimale ; opacité de l'image, couche distincte via `compute_bg_image_opacity()` |
 
-**Attention :** ces valeurs ne correspondent pas directement à l'alpha final de la fenêtre. La composition combine le flou SWCA/DWM, le voile Qt et éventuellement l'image de fond. Dans l'état actuel du code, `compute_acrylic_tint_alpha()` mappe 0.10 → 12/255 et 0.95 → 242/255 (progression linéaire), et `compute_bg_image_opacity()` mappe 0.05 → 0.03 et 0.85 → 0.75 (courbe non linéaire).
+**Attention :** ces valeurs ne correspondent pas directement à l'alpha final de la fenêtre. La composition combine le flou SWCA/DWM, le voile Qt et éventuellement l'image de fond. Dans l'état actuel du code, `compute_acrylic_tint_alpha()` mappe 0.10 → 12/255 et 0.95 → 242/255 (progression linéaire), et `compute_bg_image_opacity()` mappe 0.05 → 0.03 et 0.85 → 0.75 (courbe non linéaire). L'appel SWCA Acrylic utilise `AccentFlags=0` pour que le matériau système ne superpose pas de couche sombre fixe par-dessus le voile Qt (nécessaire pour que la progression 10 → 95 % reste perceptible).
 
 ## Clés supprimées (migration requise)
 - ❌ `AZURE_SPEECH_KEY`

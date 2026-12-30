@@ -75,6 +75,26 @@ def _build_dwm_gradient_abgr(acrylic_opacity: float) -> int:
     return (dwm_alpha << 24) | (0x20 << 16) | (0x1A << 8) | 0x18
 
 
+# État SWCA Acrylic (ACCENT_ENABLE_ACRYLICBLURBEHIND).
+ACCENT_STATE_ACRYLICBLURBEHIND = 4
+# Flags SWCA de l'Acrylic : 0 (composition Acrylic standard). Le flag 2, employé pour les états
+# non Acrylic (BLURBEHIND) dans les implémentations de référence, ajoute sur Windows 11 une
+# couche sombre quasi opaque qui écrase le voile Qt à faible opacité (mesuré : fond blanc
+# 255 -> ~73 même avec un alpha de gradient à 1). Avec flags 0, le flou SWCA est conservé et
+# l'opacité perçue reste pilotée par le voile Qt (progression linéaire 0.10-0.95).
+ACCENT_FLAGS_ACRYLIC = 0
+
+
+def _build_accent_policy(acrylic_opacity: float) -> _ACCENT_POLICY:
+    """Construit la politique SWCA Acrylic : état 4, flags 0, gradient sombre à alpha bas."""
+    return _ACCENT_POLICY(
+        ACCENT_STATE_ACRYLICBLURBEHIND,
+        ACCENT_FLAGS_ACRYLIC,
+        _build_dwm_gradient_abgr(acrylic_opacity),
+        0,
+    )
+
+
 def uses_native_win11_backdrop() -> bool:
     """True sur Windows 11 (build >= 22621), où DWMSBT_TRANSIENTWINDOW est neutralisé au profit de SWCA.
 
@@ -168,8 +188,7 @@ def configure_dwm_acrylic_window(
         # sur fenêtre layered (Windows 11 comme Windows 10). Le canal alpha du backing store
         # Qt est composé par DWM par-dessus ce matériau. Gradient sombre à alpha bas découplé
         # du voile Qt pour éviter tout double voile opaque.
-        gradient_abgr = _build_dwm_gradient_abgr(acrylic_opacity)
-        accent = _ACCENT_POLICY(4, 2, gradient_abgr, 0)
+        accent = _build_accent_policy(acrylic_opacity)
         data = _WINDOWCOMPOSITIONATTRIBDATA(
             19,
             ctypes.pointer(accent),

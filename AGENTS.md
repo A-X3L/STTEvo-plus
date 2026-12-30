@@ -196,12 +196,12 @@ Le fork utilise actuellement un pipeline Acrylic basé sur `SetWindowComposition
 **Windows 11 (build ≥ 22621) — pipeline SWCA actuel :**
 - Les fenêtres HUD sont frameless et layered (`WS_EX_LAYERED=True`). Le flag layered est produit par l'activation de `WA_TranslucentBackground` côté Qt ; `tools/diag_dwm.py` le vérifie via `GetWindowLongW(GWL_EXSTYLE)`.
 - `WA_TranslucentBackground=True` et `WA_NoSystemBackground=True` sont activés afin de préserver le canal alpha Qt.
-- `configure_dwm_acrylic_window()` étend le frame DWM, règle `DWMWA_SYSTEMBACKDROP_TYPE=DWMSBT_NONE`, configure les coins DWM et applique le flou via `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`.
+- `configure_dwm_acrylic_window()` étend le frame DWM, règle `DWMWA_SYSTEMBACKDROP_TYPE=DWMSBT_NONE`, configure les coins DWM et applique le flou via `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` avec `AccentFlags=0` (le flag `2` est réservé aux états non Acrylic comme `BLURBEHIND` ; appliqué à l'Acrylic sur Windows 11, il ajoute une couche sombre quasi opaque qui écrase le voile Qt à faible opacité).
 - `DWMSBT_TRANSIENTWINDOW` n'est pas le matériau actif du pipeline actuel ; il n'est utilisé qu'en repli si SWCA échoue.
 - `paint_acrylic_backdrop()` peint ensuite le voile RGBA Qt, l'image de fond optionnelle et les éléments de bordure/état. En mode flottant (`HudDrawerWindow`, `rounded_corners=True`), le voile est clippé via `QPainterPath.addRoundedRect` et la bordure est tracée par `drawRoundedRect` ; le chemin par défaut `rounded_corners=False` reste `fillRect`/`drawRect`.
 
 **Windows 10 (build < 22621) — pipeline SWCA :**
-- Le flou est également produit par `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)`.
+- Le flou est également produit par `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` avec `AccentFlags=0`.
 - La fenêtre layered et le canal alpha Qt sont nécessaires à cette composition.
 - Le gradient SWCA est piloté par `compute_dwm_gradient_alpha()` ; il ne représente pas l'opacité finale de l'HUD.
 

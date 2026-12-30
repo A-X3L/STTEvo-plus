@@ -81,7 +81,7 @@ STTEvo+ utilise actuellement un pipeline Acrylic fondé sur `SetWindowCompositio
 
 - fenêtres HUD `HudDrawerWindow` et `HudTabWindow` frameless et layered (`WS_EX_LAYERED=True`) ;
 - `Qt.WidgetAttribute.WA_TranslucentBackground=True` et `WA_NoSystemBackground=True` pour préserver le canal alpha du backing store Qt nécessaire au rendu ;
-- `configure_dwm_acrylic_window()` (`ui/acrylic.py`) : `DwmExtendFrameIntoClientArea` avec marges `-1`, `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_NONE=1)`, coins DWM (`DWMWA_WINDOW_CORNER_PREFERENCE`) puis `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` ;
+- `configure_dwm_acrylic_window()` (`ui/acrylic.py`) : `DwmExtendFrameIntoClientArea` avec marges `-1`, `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_NONE=1)`, coins DWM (`DWMWA_WINDOW_CORNER_PREFERENCE`) puis `SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)` avec `AccentFlags=0` (pas le flag `2`, réservé aux états non Acrylic, qui ajoute une couche sombre quasi opaque sur Windows 11) ;
 - `paint_acrylic_backdrop()` peint un voile RGBA Qt (`compute_acrylic_tint_alpha()`), l'image de fond optionnelle (`compute_bg_image_opacity()`) et la bordure/état ;
 - le gradient SWCA est piloté par `compute_dwm_gradient_alpha()` ;
 - `DWMSBT_TRANSIENTWINDOW` n'est pas le matériau actif ; il ne sert qu'au repli si SWCA échoue.
