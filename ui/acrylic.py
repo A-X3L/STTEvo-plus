@@ -13,16 +13,15 @@ _logger = logging.getLogger(__name__)
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWA_SYSTEMBACKDROP_TYPE = 38
-DWMWA_REDIRECTIONBITMAP_ALPHA = 39  # Windows 11 build >= 26100
 
 DWMWCP_DEFAULT = 0
 DWMWCP_DONOTROUND = 1
 DWMWCP_ROUND = 2
 
-DWMSBT_TRANSIENTWINDOW = 3  # Windows 11 Acrylic
+DWMSBT_NONE = 1
+DWMSBT_TRANSIENTWINDOW = 3  # Windows 11 « Background Acrylic » (dépend du fond d'écran, sans flou des fenêtres arrière)
 
 WINDOWS_11_MIN_BUILD = 22621
-REDIRECTIONBITMAP_ALPHA_MIN_BUILD = 26100
 
 
 class _MARGINS(ctypes.Structure):
@@ -91,7 +90,12 @@ def configure_dwm_acrylic_window(
     no_activate: bool = True,
     acrylic_opacity: float = 0.72,
 ) -> bool:
-    """Applique le flou acrylique DWM natif (Windows 11, fenêtre non layered) ou le repli SWCA (Windows 10)."""
+    """Applique le flou acrylique temps réel par SetWindowCompositionAttribute.
+
+    Windows 11 (build >= 22621) : fenêtre NON layered (aucun WS_EX_LAYERED) ; le matériau
+    DWMWA_SYSTEMBACKDROP_TYPE est fixé à DWMSBT_NONE puis le flou est porté par SWCA
+    (ACCENT_ENABLE_ACRYLICBLURBEHIND). Windows 10 : fenêtre layered + même accent SWCA.
+    """
     if sys.platform != "win32" or not hwnd:
         return False
     try:
@@ -134,34 +138,30 @@ def configure_dwm_acrylic_window(
         if hr_extend != 0:
             _logger.debug("DwmExtendFrameIntoClientArea HRESULT=0x%08X", hr_extend)
 
-        if uses_native_win11_backdrop():
+        native_win11 = uses_native_win11_backdrop()
+        if native_win11:
+            # DWMSBT_TRANSIENTWINDOW (38=3) s'est révélé être un matériau « Background Acrylic »
+            # dépendant du fond d'écran : il ne prélève pas les fenêtres situées derrière la HUD
+            # (pixels mesurés constants quelles que soient les fenêtres). On le neutralise
+            # explicitement pour que seul SWCA produise le flou temps réel.
             backdrop_hr = int(
                 dwmapi.DwmSetWindowAttribute(
                     hwnd,
                     DWMWA_SYSTEMBACKDROP_TYPE,
-                    ctypes.byref(wintypes.DWORD(DWMSBT_TRANSIENTWINDOW)),
+                    ctypes.byref(wintypes.DWORD(DWMSBT_NONE)),
                     ctypes.sizeof(wintypes.DWORD),
                 )
             ) & 0xFFFFFFFF
-            if backdrop_hr == 0:
-                if int(sys.getwindowsversion().build) >= REDIRECTIONBITMAP_ALPHA_MIN_BUILD:
-                    # Autorise l'alpha du bitmap de redirection (fenêtre non layered, build >= 26100).
-                    dwmapi.DwmSetWindowAttribute(
-                        hwnd,
-                        DWMWA_REDIRECTIONBITMAP_ALPHA,
-                        ctypes.byref(wintypes.BOOL(True)),
-                        ctypes.sizeof(wintypes.BOOL),
-                    )
-                return True
-            # Backdrop refusé par DWM : repli sur SetWindowCompositionAttribute ci-dessous.
-            _logger.debug(
-                "DwmSetWindowAttribute(38) HRESULT=0x%08X : repli SetWindowCompositionAttribute",
-                backdrop_hr,
-            )
+            if backdrop_hr != 0:
+                _logger.debug(
+                    "DwmSetWindowAttribute(38, NONE) HRESULT=0x%08X (non bloquant)",
+                    backdrop_hr,
+                )
 
-        # Repli Windows 10 (build < 22621) ou backdrop refusé :
-        # SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) avec alpha bas
-        # découplé du voile Qt pour éviter tout double voile opaque.
+        # Flou temps réel : SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)
+        # sur fenêtre non layered (Windows 11) ou layered (Windows 10). Le canal alpha du
+        # backing store Qt est composé par DWM par-dessus ce matériau. Gradient sombre à
+        # alpha bas découplé du voile Qt pour éviter tout double voile opaque.
         gradient_abgr = _build_dwm_gradient_abgr(acrylic_opacity)
         accent = _ACCENT_POLICY(4, 2, gradient_abgr, 0)
         data = _WINDOWCOMPOSITIONATTRIBDATA(
@@ -169,8 +169,22 @@ def configure_dwm_acrylic_window(
             ctypes.pointer(accent),
             ctypes.sizeof(accent),
         )
-        user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
-        return True
+        if user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data)):
+            return True
+
+        _logger.debug("SetWindowCompositionAttribute a échoué")
+        if native_win11:
+            # Dernier recours : matériau système « Background Acrylic » (sans flou des fenêtres arrière).
+            fallback_hr = int(
+                dwmapi.DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    ctypes.byref(wintypes.DWORD(DWMSBT_TRANSIENTWINDOW)),
+                    ctypes.sizeof(wintypes.DWORD),
+                )
+            ) & 0xFFFFFFFF
+            return fallback_hr == 0
+        return False
     except Exception:
         return False
 
@@ -229,7 +243,6 @@ def paint_acrylic_backdrop(
     painter.save()
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
     painter.fillRect(rect, QColor(0, 0, 0, 0))
-    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
 
     clip_radius = 0.0
     if rounded_corners:
@@ -278,7 +291,12 @@ def paint_acrylic_backdrop(
     elif is_muted:
         base_tint = QColor(26, 28, 34, tint_alpha)
 
+    # Peint le voile opaque en CompositionMode_Source pour ne pas remplacer le canal alpha du backing store Qt.
+    # Le flou SWCA (SetWindowCompositionAttribute) compose le canal alpha du backing store Qt
+    # par-dessus le fond d'écran, ce qui permet la translucidité réelle.
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
     painter.fillRect(rect, base_tint)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
 
     if bg_pixmap is not None and not bg_pixmap.isNull():
         painter.save()

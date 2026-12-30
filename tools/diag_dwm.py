@@ -284,7 +284,7 @@ def _format_window_report(
         ok_bd, val_bd = _query_dwm_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, wintypes.DWORD)
         if ok_bd:
             b_lbl = _BACKDROP_LABELS.get(val_bd, "INCONNU")
-            lines.append(f"DWMWA_SYSTEMBACKDROP_TYPE       : {val_bd} ({b_lbl}, attendu 3 = TRANSIENTWINDOW)")
+            lines.append(f"DWMWA_SYSTEMBACKDROP_TYPE       : {val_bd} ({b_lbl}, attendu 1 = NONE)")
         else:
             lines.append(f"DWMWA_SYSTEMBACKDROP_TYPE       : non gettable (retourne {_fmt_hresult(val_bd)})")
     else:
@@ -312,21 +312,26 @@ def _format_window_report(
     else:
         lines.append(f"Layered actif ?         : {'OUI' if is_layered else 'NON'}")
         if is_layered:
-            lines.append("Si OUI → DWMWA_SYSTEMBACKDROP_TYPE est ignoré par DWM (comportement documenté en fenêtre layered)")
-            lines.append("Si OUI → Seul SetWindowCompositionAttribute peut produire l'acrylique")
+            lines.append("Si OUI → WS_EX_LAYERED actif : le flou SWCA fonctionne avec le canal alpha Qt.")
             if trace.swca_called and trace.swca_result:
-                lines.append("→ OK : Le chemin SetWindowCompositionAttribute a bien été exécuté et a retourné True.")
+                lines.append("→ OK : SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) exécuté et accepté (flou temps réel).")
             elif trace.swca_called and not trace.swca_result:
                 lines.append("→ ANOMALIE : SetWindowCompositionAttribute a été exécuté mais a retourné False.")
             else:
-                lines.append("→ BUG : SetWindowCompositionAttribute n'a PAS été exécuté (court-circuit dans ui/acrylic.py).")
+                lines.append("→ ANOMALIE : SetWindowCompositionAttribute n'a PAS été exécuté.")
         else:
-            lines.append("Si NON → DWM prend DWMWA_SYSTEMBACKDROP_TYPE en compte (build >= 22621 requis).")
+            lines.append("Si NON → WS_EX_LAYERED inactif : le canal alpha Qt n'existe pas, le flou SWCA ne peut pas fonctionner.")
             hr_bd = trace.dwm_set_attrs.get(DWMWA_SYSTEMBACKDROP_TYPE)
             if hr_bd == 0x80070057:
                 lines.append("→ ATTENTION : DWMWA_SYSTEMBACKDROP_TYPE a retourné E_INVALIDARG (0x80070057) — Windows trop ancien ou type invalide.")
             elif hr_bd == 0:
-                lines.append("→ OK : DWMWA_SYSTEMBACKDROP_TYPE=3 accepté (S_OK).")
+                lines.append("→ OK : DWMWA_SYSTEMBACKDROP_TYPE=1 (NONE) accepté : pas de matériau « Background Acrylic » superposé.")
+            if trace.swca_called and trace.swca_result:
+                lines.append("→ OK : SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) exécuté et accepté.")
+            elif trace.swca_called and not trace.swca_result:
+                lines.append("→ ANOMALIE : SetWindowCompositionAttribute a été exécuté mais a retourné False.")
+            else:
+                lines.append("→ ANOMALIE : SetWindowCompositionAttribute n'a PAS été exécuté.")
 
     lines.append("")
     return lines

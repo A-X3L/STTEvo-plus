@@ -188,9 +188,8 @@ Formule de teinte dans paint_acrylic_backdrop() : courbe non linéaire `compute_
 La stratégie acrylique dépend de sys.getwindowsversion().build (helper uses_native_win11_backdrop() dans ui/acrylic.py) :
 
 **Windows 11 (build ≥ 22621) — pipeline officiel natif, fenêtre NON layered :**
-- WA_TranslucentBackground est DÉSACTIVÉ (setAttribute(..., False)) sur HudDrawerWindow et HudTabWindow, dans `__init__` avant toute création de HWND : `self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, not uses_native_win11_backdrop())`. En effet WA_TranslucentBackground force WS_EX_LAYERED, ce qui bloque le flou acrylique natif (tuile gris opaque identique à 10 % et 100 %). Ne jamais utiliser setWindowOpacity().
-- Séquence appliquée par configure_dwm_acrylic_window() : DwmExtendFrameIntoClientArea(hwnd, marges -1) + DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_TRANSIENTWINDOW=3) + DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE=33, 2). Sur build ≥ 26100, poser aussi DWMWA_REDIRECTIONBITMAP_ALPHA=39 à TRUE après le succès de l'attribut 38.
-- Si DwmSetWindowAttribute(38, 3) retourne S_OK (HRESULT 0x00000000), le pipeline natif est actif : PAS d'appel SetWindowCompositionAttribute. Si DWM refuse le backdrop, repli sur le pipeline SWCA ci-dessous.
+- WA_TranslucentBackground est ACTIVÉ (setAttribute(..., True)) sur HudDrawerWindow et HudTabWindow, dans `__init__` avant toute création de HWND : `self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)`. En effet WA_TranslucentBackground force le canal alpha du backing store Qt, nécessaire au flou SWCA (SetWindowCompositionAttribute) qui fonctionne avec WS_EX_LAYERED. DWMSBT_TRANSIENTWINDOW (background acrylic) est neutralisé par configure_dwm_acrylic_window.
+- Séquence appliquée par configure_dwm_acrylic_window() : DwmExtendFrameIntoClientArea(hwnd, marges -1) + DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE=38, DWMSBT_NONE=1) + DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE=33, 2) + SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND, gradient alpha bas). Sur Windows 10, WS_EX_LAYERED est actif ; sur Windows 11, WS_EX_LAYERED est aussi actif (forçant le canal alpha).
 - paintEvent / paint_acrylic_backdrop() ne peint qu'un voile RGBA léger en CompositionMode_Source, d'alpha proportionnel au curseur 10 %..100 % (tint_alpha = compute_acrylic_tint_alpha(), bornes §4.B.3), plus l'image de fond optionnelle et la bordure. En mode flottant (HudDrawerWindow, `rounded_corners=True`), le voile est clippé via QPainterPath.addRoundedRect (import local) et la bordure est tracée par drawRoundedRect ; le chemin par défaut `rounded_corners=False` reste strictement fillRect/drawRect.
 
 **Windows 10 (build < 22621) — pipeline historique layered, inchangé :**
@@ -201,9 +200,10 @@ La stratégie acrylique dépend de sys.getwindowsversion().build (helper uses_na
 
 Diagnostic obligatoire avant tout debug acrylique : python tools/diag_dwm.py → produit tools/diag_dwm_report.txt avec HRESULT des Set, WS_EX_LAYERED, attributs effectifs via DwmGetWindowAttribute. Vérifier en priorité :
 
-- Windows 11 attendu : WS_EX_LAYERED = False, DWMWA_SYSTEMBACKDROP_TYPE effectif = 3, DwmSetWindowAttribute(38, 3) = 0x00000000 (S_OK) ; aucune fenêtre HUD ne doit rester layered.
+- Windows 11 attendu : WS_EX_LAYERED = True, DWMWA_SYSTEMBACKDROP_TYPE effectif = 1, DwmSetWindowAttribute(38, 1) = 0x00000000 (S_OK) ; le flou SWCA fonctionne avec le canal alpha Qt.
+- Validation automatisée : .venv\\Scripts\\python.exe tools\\test_acrylic_stability.py --duration 10 (adapte ses vérifications au build : Win11 = layered + SWCA + backdrop 1 ; Win10 = layered + SWCA gradient).
 - Windows 10 attendu : WS_EX_LAYERED = True, SetWindowCompositionAttribute : True, GradientColor non nul synchronisé sur ACRYLIC_OPACITY.
-- Validation automatisée : .venv\\Scripts\\python.exe tools\\test_acrylic_stability.py --duration 10 (adapte ses vérifications au build : Win11 = non layered + backdrop 3 + coins 2 ; Win10 = SWCA gradient).
+- Validation automatisée : .venv\\Scripts\\python.exe tools\\test_acrylic_stability.py --duration 10 (adapte ses vérifications au build : Win11 = layered + SWCA + backdrop 1 ; Win10 = layered + SWCA gradient).
 
 #### 4.B.5 — Fallback opaque
 Si l'appel DWM échoue ou si build < 22621, basculer proprement sur un rendu sombre opaque #1f1f1f à coins arrondis. Ne jamais laisser la fenêtre sans fond ni backdrop (rendu fantôme).

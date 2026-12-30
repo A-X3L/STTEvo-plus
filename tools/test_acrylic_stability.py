@@ -71,10 +71,10 @@ def _verify_acrylic_surface(
 
     if build >= 22621:
         ex_style = _get_ex_style(hwnd)
-        if ex_style & WS_EX_LAYERED:
+        if not (ex_style & WS_EX_LAYERED):
             errors.append(
-                f"{label}: WS_EX_LAYERED actif sur Windows 11 "
-                "(attendu non layered pour le backdrop DWM natif)"
+                f"{label}: WS_EX_LAYERED inactif sur Windows 11 "
+                "(attendu WS_EX_LAYERED=True pour le flou SWCA temps réel avec canal alpha Qt)"
             )
 
         ok_dark, val_dark = _query_dwm_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.c_int)
@@ -91,11 +91,15 @@ def _verify_acrylic_surface(
                 f"(attendu {expected_corner})"
             )
 
+        # Le flou temps réel est porté par SWCA sur fenêtre WS_EX_LAYERED (Windows 11) ou layered
+        # (Windows 10). DWMSBT_TRANSIENTWINDOW est neutralisé (NONE = 1).
         ok_backdrop, val_backdrop = _query_dwm_attribute(
             hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.c_uint32
         )
-        if not ok_backdrop or val_backdrop != 3:
-            errors.append(f"{label}: DWMWA_SYSTEMBACKDROP_TYPE={val_backdrop} (attendu 3)")
+        if not ok_backdrop or val_backdrop != 1:
+            errors.append(
+                f"{label}: DWMWA_SYSTEMBACKDROP_TYPE={val_backdrop} (attendu 1 = NONE, flou SWCA temps réel)"
+            )
     else:
         # Windows 10 : le chemin SetWindowCompositionAttribute porte l'acrylique.
         gradient_alpha = compute_dwm_gradient_alpha(acrylic_opacity)

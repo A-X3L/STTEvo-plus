@@ -225,10 +225,12 @@ class HudTabWindow(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
-        # Windows 11 : non layered (backdrop DWM natif). Windows 10 : layered + SWCA.
+        # Windows 11 : WA_TranslucentBackground=True force le canal alpha du backing store Qt.
+        # Le flou SWCA (SetWindowCompositionAttribute) fonctionne correctement avec WS_EX_LAYERED.
+        # DWMSBT_TRANSIENTWINDOW (background acrylic) est neutralisé par configure_dwm_acrylic_window.
         self.setAttribute(
             Qt.WidgetAttribute.WA_TranslucentBackground,
-            not uses_native_win11_backdrop(),
+            True,  # Toujours activé pour garantir un canal alpha
         )
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -389,10 +391,12 @@ class HudDrawerWindow(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
-        # Windows 11 : non layered (backdrop DWM natif). Windows 10 : layered + SWCA.
+        # Windows 11 : WA_TranslucentBackground=True force le canal alpha du backing store Qt.
+        # Le flou SWCA (SetWindowCompositionAttribute) fonctionne correctement avec WS_EX_LAYERED.
+        # DWMSBT_TRANSIENTWINDOW (background acrylic) est neutralisé par configure_dwm_acrylic_window.
         self.setAttribute(
             Qt.WidgetAttribute.WA_TranslucentBackground,
-            not uses_native_win11_backdrop(),
+            True,  # Toujours activé pour garantir un canal alpha
         )
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)

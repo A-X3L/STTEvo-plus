@@ -28,16 +28,17 @@ class _PolarCache:
     outer_fade: np.ndarray
 
 
-OPPOSITE_WAVE_HUE_SHIFT_DEG: float = 120.0
+OPPOSITE_WAVE_HUE_SHIFT_DEG: float = 60.0
+OPPOSITE_WAVE_MIN_VALUE: float = 0.85
 
 
 def derive_opposite_wave_color(color: QColor) -> QColor:
-    """Dérive la couleur de la seconde onde par décalage de teinte HSV triadique (+120°)."""
+    """Dérive la couleur de la seconde onde par décalage de teinte HSV harmonique (+60°) et luminosité plancher."""
     base = QColor(color) if color.isValid() else QColor(COLOR_ACCENT_DEFAULT)
     hue, sat, val = colorsys.rgb_to_hsv(base.redF(), base.greenF(), base.blueF())
     opp_hue = (hue + OPPOSITE_WAVE_HUE_SHIFT_DEG / 360.0) % 1.0
     opp_sat = max(0.0, min(1.0, sat))
-    opp_val = max(0.0, min(1.0, val))
+    opp_val = max(OPPOSITE_WAVE_MIN_VALUE, min(1.0, val))
     r_f, g_f, b_f = colorsys.hsv_to_rgb(opp_hue, opp_sat, opp_val)
     return QColor(
         int(round(r_f * 255.0)),
